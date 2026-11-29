@@ -19,7 +19,7 @@ Built using **Next.js, React, TypeScript, Tailwind CSS, Lucide React, and Rechar
 - **Primary application data:** MongoDB Atlas
 - **Scheduled dividend sync (legacy):** PostgreSQL and Prisma
 - **Deployment:** Vercel
-- **Persistent Storage:** Vercel Blob
+- **Primary application storage:** MongoDB Atlas
 
 ---
 
@@ -250,7 +250,7 @@ More frequent scheduled checks require a suitable paid Vercel plan.
 
 ### Connect an Authorized Dividend Feed
 
-The automatic synchronization adapter is implemented. It reads an authorized provider's JSON endpoint, matches NSE symbols and BSE scrip codes, creates missing company mappings, detects duplicate records, stores source references, and records changes in dividend revision history.
+The automatic synchronization adapter is still on the legacy PostgreSQL/Prisma path and currently expects an authorized provider feed. It has not yet been migrated to MongoDB; the company and manual-dividend dataset is the first MongoDB-backed part of the migration.
 
 Configure these server-side Vercel environment variables (or local `.env.local`):
 
@@ -292,7 +292,7 @@ Required fields are `exchange`, `symbol`, `amountPerShare`, and `announcementDat
 
 **Important:** The adapter does not scrape undocumented exchange endpoints or bypass data licensing. Obtain the endpoint and usage rights from your selected exchange or licensed provider. Keep all provider credentials in server-side environment variables; never put them in browser code or commit them to GitHub.
 
-Until these variables and the PostgreSQL migration are configured, synchronization correctly reports `UNCONFIGURED`. The public read-only endpoint at `/api/dividends/upcoming` publishes future-dated records from the PostgreSQL sync store to the dashboard, dividend calendar, and corporate-actions page. It excludes cancelled and unverified records, keeps manual entries in their separate manual-dividends area, and returns the last successful sync time. The dashboard checks this endpoint on page load, when the browser regains focus, and every five minutes; the server-side scheduled sync still runs once daily at 16:00 IST. When the feed or database is not configured, the UI explicitly labels the fallback records as demo/CSV data rather than claiming automatic updates.
+Until these variables and the PostgreSQL migration are configured, synchronization correctly reports `UNCONFIGURED`. The public read-only endpoint at `/api/dividends/upcoming` publishes future-dated records from the PostgreSQL sync store to the dashboard, dividend calendar, and corporate-actions page. It excludes cancelled and unverified records, keeps manual entries in their separate manual-dividends area, and returns the last successful sync time. The dashboard checks this endpoint on page load, when the browser regains focus, and every five minutes; the server-side scheduled sync still runs once daily at 16:00 IST. When the feed or database is not configured, the UI explicitly labels the fallback records as demo data rather than claiming automatic updates.
 
 ---
 
