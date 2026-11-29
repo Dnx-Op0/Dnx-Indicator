@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { get, put } from "@vercel/blob";
 import { NextResponse } from "next/server";
-import { companies as demoCompanies, type DividendCompany } from "@/data/demo";
+import type { DividendCompany } from "@/data/demo";
 import { isOwnerRequest } from "@/lib/owner-auth";
 
 const BLOB_PATHNAME = "dnx-indicates/owner-data.json";
@@ -88,14 +88,14 @@ function validCompanyList(value: unknown): value is DividendCompany[] {
 async function loadCompanies() {
   if (process.env.BLOB_READ_WRITE_TOKEN) {
     const blob = await get(BLOB_PATHNAME, { access: "private", useCache: false });
-    if (!blob) return demoCompanies;
+    if (!blob) return [];
     if (blob.statusCode !== 200) throw new Error("Could not read the saved company dataset from private storage.");
     const stored: unknown = JSON.parse(await new Response(blob.stream).text());
     if (!validCompanyList(stored)) throw new Error("Private company data contains invalid company records.");
     return stored;
   }
 
-  if (process.env.NODE_ENV === "production") return demoCompanies;
+  if (process.env.NODE_ENV === "production") return [];
 
   try {
     const contents = await readFile(ownerDataPath(), "utf8");
@@ -103,7 +103,7 @@ async function loadCompanies() {
     if (!validCompanyList(stored)) throw new Error("Owner data file contains invalid company records.");
     return stored;
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return demoCompanies;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
     throw error;
   }
 }
