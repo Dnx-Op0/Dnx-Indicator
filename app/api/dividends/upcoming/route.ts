@@ -24,7 +24,7 @@ function dividendType(value: string): "Interim" | "Final" | "Special" | "Dividen
 
 function monthWindow(value: string | null) {
   if (!value) return null;
-  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(value)) return false;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return false;
   const [year, month] = value.split("-").map(Number);
   const from = new Date(Date.UTC(year, month - 1, 1));
   const until = new Date(Date.UTC(year, month, 1));
