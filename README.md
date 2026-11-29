@@ -312,17 +312,9 @@ Until these variables and the PostgreSQL migration are configured, synchronizati
 
 ---
 
-## 📈 Live Market Data — Future Integration
+## Live market data adapter
 
-DNX INDICATES is designed with the possibility of future integration with authorized financial-data providers.
-
-Potential future capabilities include:
-
-- Live NIFTY 50 data.
-- BANK NIFTY and SENSEX.
-- Individual stock prices.
-- Live dividend
-
+The dashboard includes a server-side adapter for an authorized market-data provider. It can publish NIFTY 50, SENSEX, BANK NIFTY and other indices when the configured provider supplies the normalized response documented below. It does not include an exchange data subscription or provider credentials. Individual stock quotes and historical financial series remain unavailable unless supplied by an additional supported data source.
 
 ## Live data configuration
 
