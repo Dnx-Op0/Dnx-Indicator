@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 
-export const dynamic = "force-dynamic";
-
 function indiaDateKey() {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -24,27 +22,48 @@ function dividendType(value: string): "Interim" | "Final" | "Special" | "Dividen
   return "Dividend";
 }
 
+function monthWindow(value: string | null) {
+  if (!value) return null;
+  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(value)) return false;
+  const [year, month] = value.split("-").map(Number);
+  const from = new Date(Date.UTC(year, month - 1, 1));
+  const until = new Date(Date.UTC(year, month, 1));
+  return { from, until, month: value };
+}
+
 /**
  * Public read-only endpoint for approved, automatically synchronized dividend
  * announcements. Manual entries and unverified records are deliberately excluded.
+ *
+ * Optional ?month=YYYY-MM lets the calendar request one month at a time.
+ * Without it, the endpoint returns all upcoming events from today's India date.
  */
-export async function GET() {
+export async function GET(request: Request) {
+  const month = monthWindow(new URL(request.url).searchParams.get("month"));
+  if (month === false) {
+    return NextResponse.json({ error: "month must use YYYY-MM format." }, { status: 400 });
+  }
+
   if (!process.env.DATABASE_URL || !process.env.DNX_DIVIDEND_FEED_URL) {
     return NextResponse.json({
       configured: false,
       events: [],
+      month: month?.month ?? null,
       lastSyncedAt: null,
-      message: "Automatic dividend feed is not configured.",
+      message: "Automatic dividend feed is not configured. Configure a database and authorized dividend provider to publish verified upcoming events.",
     }, { headers: { "Cache-Control": "no-store" } });
   }
 
   try {
     const prisma = getPrisma();
     const today = new Date(`${indiaDateKey()}T00:00:00.000Z`);
+    const exDate = month
+      ? { gte: month.from, lt: month.until }
+      : { gte: today };
     const [rows, lastSuccess] = await prisma.$transaction([
       prisma.dividend.findMany({
         where: {
-          exDate: { gte: today },
+          exDate,
           verificationStatus: { in: ["ANNOUNCED", "CONFIRMED", "REVISED"] },
         },
         include: {
@@ -99,6 +118,7 @@ export async function GET() {
     return NextResponse.json({
       configured: true,
       events,
+      month: month?.month ?? null,
       lastSyncedAt: lastSuccess?.finishedAt?.toISOString() ?? null,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
