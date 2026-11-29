@@ -1,14 +1,15 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { get, put } from "@vercel/blob";
 import { NextResponse } from "next/server";
 import { companies as demoCompanies, type DividendCompany } from "@/data/demo";
+import { getMongoDatabase } from "@/lib/mongodb";
 import { isOwnerRequest } from "@/lib/owner-auth";
 
-const BLOB_PATHNAME = "dnx-indicates/owner-data.json";
+const DATASET_ID = "owner-company-dataset";
+const COLLECTION = "application_data";
 
 type StorageStatus = {
-  mode: "vercel-blob" | "local-file" | "demo-read-only";
+  mode: "mongodb" | "local-file" | "demo-read-only";
   persistent: boolean;
   editable: boolean;
 };
@@ -18,12 +19,8 @@ function ownerDataPath() {
 }
 
 function storageStatus(): StorageStatus {
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    return { mode: "vercel-blob", persistent: true, editable: true };
-  }
-  if (process.env.NODE_ENV === "production") {
-    return { mode: "demo-read-only", persistent: false, editable: false };
-  }
+  if (process.env.MONGODB_URI) return { mode: "mongodb", persistent: true, editable: true };
+  if (process.env.NODE_ENV === "production") return { mode: "demo-read-only", persistent: false, editable: false };
   return { mode: "local-file", persistent: true, editable: true };
 }
 
@@ -40,43 +37,23 @@ function validCompany(value: unknown): value is DividendCompany {
   if (company.manualUpdateAt !== undefined
     && (typeof company.manualUpdateAt !== "string" || Number.isNaN(Date.parse(company.manualUpdateAt)))) return false;
   if (company.manualSourceUrl !== undefined && typeof company.manualSourceUrl !== "string") return false;
-  if (company.sourceExchange !== undefined && company.sourceExchange !== "NSE" && company.sourceExchange !== "BSE") return false;
-  if (company.exchangeSymbol !== undefined && typeof company.exchangeSymbol !== "string") return false;
-  if (company.sourceUpdatedAt !== undefined
-    && (typeof company.sourceUpdatedAt !== "string" || Number.isNaN(Date.parse(company.sourceUpdatedAt)))) return false;
   if (company.sourceUrl !== undefined && typeof company.sourceUrl !== "string") return false;
   if (company.sourceDescription !== undefined && typeof company.sourceDescription !== "string") return false;
-  if (company.yieldAsOf !== undefined
-    && (typeof company.yieldAsOf !== "string" || Number.isNaN(Date.parse(company.yieldAsOf)))) return false;
-  if (company.yieldPeriodStart !== undefined
-    && (typeof company.yieldPeriodStart !== "string" || Number.isNaN(Date.parse(company.yieldPeriodStart)))) return false;
-  if (company.yieldPriceExchange !== undefined
-    && company.yieldPriceExchange !== "NSE" && company.yieldPriceExchange !== "BSE") return false;
-  if ((company.yieldAsOf !== undefined) !== (company.yieldPriceExchange !== undefined)
-    || (company.yieldPeriodStart !== undefined && !company.yieldAsOf)
-    || (company.yieldAsOf !== undefined && company.yield === null)) return false;
-  if (company.sourceExchange && (!(company.exchangeSymbol as string)?.trim() || !company.sourceUpdatedAt || !company.sourceUrl)) return false;
-  if (!company.sourceExchange && !company.manualUpdateAt && ["marketCap", "yield", "dividend", "payout"].some((field) => company[field] === null)) return false;
-  if (typeof company.manualSourceUrl === "string" && company.manualSourceUrl.trim()) {
-    try {
-      const sourceUrl = new URL(company.manualSourceUrl);
-      if (sourceUrl.protocol !== "https:" && sourceUrl.protocol !== "http:") return false;
-    } catch {
-      return false;
-    }
-  }
-  if (typeof company.sourceUrl === "string" && company.sourceUrl.trim()) {
-    try {
-      const sourceUrl = new URL(company.sourceUrl);
-      if (sourceUrl.protocol !== "https:" && sourceUrl.protocol !== "http:") return false;
-    } catch {
-      return false;
-    }
-  }
+  if (company.manualSourceUrl && !isHttpUrl(company.manualSourceUrl as string)) return false;
+  if (company.sourceUrl && !isHttpUrl(company.sourceUrl as string)) return false;
   return ["announcement", "exDate", "recordDate", "paymentDate"].every((field) => {
     const date = (company[field] as string).trim();
-    return date ? !Number.isNaN(Date.parse(date)) : Boolean(company.sourceExchange || (company.manualUpdateAt && field !== "exDate"));
+    return date ? !Number.isNaN(Date.parse(date)) : Boolean(company.manualUpdateAt && field !== "exDate");
   }) && Boolean((company.exDate as string).trim());
+}
+
+function isHttpUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 function validCompanyList(value: unknown): value is DividendCompany[] {
@@ -86,17 +63,15 @@ function validCompanyList(value: unknown): value is DividendCompany[] {
 }
 
 async function loadCompanies() {
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    const blob = await get(BLOB_PATHNAME, { access: "private", useCache: false });
-    if (!blob) return demoCompanies;
-    if (blob.statusCode !== 200) throw new Error("Could not read the saved company dataset from private storage.");
-    const stored: unknown = JSON.parse(await new Response(blob.stream).text());
-    if (!validCompanyList(stored)) throw new Error("Private company data contains invalid company records.");
-    return stored;
+  if (process.env.MONGODB_URI) {
+    const db = await getMongoDatabase();
+    const stored = await db.collection(COLLECTION).findOne<{ companies?: unknown }>({ _id: DATASET_ID });
+    if (!stored) return demoCompanies;
+    if (!validCompanyList(stored.companies)) throw new Error("MongoDB company dataset contains invalid records.");
+    return stored.companies;
   }
 
   if (process.env.NODE_ENV === "production") return demoCompanies;
-
   try {
     const contents = await readFile(ownerDataPath(), "utf8");
     const stored: unknown = JSON.parse(contents);
@@ -114,8 +89,8 @@ export async function GET() {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {
-    console.error("Could not read DNX owner data.", error);
-    return NextResponse.json({ error: "Could not load company data." }, { status: 500 });
+    console.error("Could not read DNX company data.", error);
+    return NextResponse.json({ error: "Could not load company data." }, { status: 503 });
   }
 }
 
@@ -136,25 +111,23 @@ export async function PUT(request: Request) {
 
   const storage = storageStatus();
   if (!storage.editable) {
-    return NextResponse.json({
-      error: "Persistent company storage is not configured. Connect the private Vercel Blob store before publishing edits.",
-    }, { status: 503 });
+    return NextResponse.json({ error: "MongoDB is not configured. Add MONGODB_URI before publishing production edits." }, { status: 503 });
   }
 
-  if (storage.mode === "vercel-blob") {
+  if (storage.mode === "mongodb") {
     try {
-      await put(BLOB_PATHNAME, `${JSON.stringify(body.companies, null, 2)}\n`, {
-        access: "private",
-        allowOverwrite: true,
-        addRandomSuffix: false,
-        contentType: "application/json",
-      });
+      const db = await getMongoDatabase();
+      await db.collection(COLLECTION).replaceOne(
+        { _id: DATASET_ID },
+        { _id: DATASET_ID, companies: body.companies, updatedAt: new Date() },
+        { upsert: true },
+      );
       return NextResponse.json({ companies: body.companies, storage }, {
         headers: { "Cache-Control": "no-store" },
       });
     } catch (error) {
-      console.error("Could not save DNX owner data to private Blob storage.", error);
-      return NextResponse.json({ error: "Could not save company data to persistent storage." }, { status: 500 });
+      console.error("Could not save DNX company data to MongoDB.", error);
+      return NextResponse.json({ error: "Could not save company data to MongoDB." }, { status: 503 });
     }
   }
 
@@ -162,7 +135,7 @@ export async function PUT(request: Request) {
   const temporaryPath = `${path}.${Date.now()}.tmp`;
   try {
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(temporaryPath, `${JSON.stringify(body.companies, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+    await writeFile(temporaryPath, `${JSON.stringify(body.companies, null, 2)}\\n`, { encoding: "utf8", flag: "wx" });
     await rename(temporaryPath, path);
     return NextResponse.json({ companies: body.companies, storage }, {
       headers: { "Cache-Control": "no-store" },
