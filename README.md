@@ -322,3 +322,38 @@ Potential future capabilities include:
 - BANK NIFTY and SENSEX.
 - Individual stock prices.
 - Live dividend
+
+
+## Live data configuration
+
+DNX INDICATES no longer ships placeholder company, dividend, index-price, or historical-report figures as current data. Empty or unconfigured sources are shown as unavailable.
+
+### Market indices provider
+
+Configure these server-side environment variables in Vercel (or in your local `.env.local`):
+
+- `DNX_MARKET_DATA_URL`: HTTPS endpoint for your licensed market-data provider.
+- `DNX_MARKET_DATA_TOKEN`: optional bearer token for that provider. Keep it private; never expose it as a `NEXT_PUBLIC_*` variable.
+
+The provider endpoint must return JSON in this normalized shape:
+
+```json
+{
+  "indices": [
+    {
+      "name": "NIFTY 50",
+      "value": 24123.45,
+      "change": 0.42,
+      "up": true,
+      "points": [24000, 24040, 24100, 24123.45],
+      "asOf": "2026-11-30T10:00:00+05:30"
+    }
+  ]
+}
+```
+
+The server-side adapter at `/api/market/indices` validates the response and refreshes the dashboard every 60 seconds. The endpoint does not scrape undocumented exchange APIs or bypass provider licensing. No live index values appear until a provider URL and any required credentials are configured.
+
+### Company and dividend records
+
+Company records are loaded from the configured private owner-data store or imported through the developer console. The public company endpoint returns an empty list when no saved dataset exists; it no longer substitutes bundled sample companies. Automatically synchronized dividend announcements still require `DATABASE_URL` and an authorized `DNX_DIVIDEND_FEED_URL`. Manual dividend entries remain separate from the automatic verified feed.
