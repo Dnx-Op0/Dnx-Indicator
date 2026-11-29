@@ -308,17 +308,44 @@ Required fields are `exchange`, `symbol`, `amountPerShare`, and `announcementDat
 
 **Important:** The adapter does not scrape undocumented exchange endpoints or bypass data licensing. Obtain the endpoint and usage rights from your selected exchange or licensed provider. Keep all provider credentials in server-side environment variables; never put them in browser code or commit them to GitHub.
 
-Until these variables and the PostgreSQL migration are configured, synchronization correctly reports `UNCONFIGURED`. The public read-only endpoint at `/api/dividends/upcoming` publishes future-dated records from the PostgreSQL sync store to the dashboard, dividend calendar, and corporate-actions page. It excludes cancelled and unverified records, keeps manual entries in their separate manual-dividends area, and returns the last successful sync time. The dashboard checks this endpoint on page load, when the browser regains focus, and every five minutes; the server-side scheduled sync still runs once daily at 16:00 IST. When the feed or database is not configured, the UI explicitly labels the fallback records as demo/CSV data rather than claiming automatic updates.
+Until these variables and the PostgreSQL migration are configured, synchronization correctly reports `UNCONFIGURED`. The public read-only endpoint at `/api/dividends/upcoming` publishes future-dated records from the PostgreSQL sync store to the dashboard, dividend calendar, and corporate-actions page. It also accepts `?month=YYYY-MM` so calendar views can request a specific month without mixing events from other months; requests without this parameter continue to return all upcoming events from the current India date. It excludes cancelled and unverified records, keeps manual entries in their separate manual-dividends area, and returns the last successful sync time. The dashboard checks this endpoint on page load, when the browser regains focus, and every five minutes; the server-side scheduled sync still runs once daily at 16:00 IST. When the feed or database is not configured, the UI reports that live synchronization is unavailable and does not substitute bundled sample records.
 
 ---
 
-## 📈 Live Market Data — Future Integration
+## Live market data adapter
 
-DNX INDICATES is designed with the possibility of future integration with authorized financial-data providers.
+The dashboard includes a server-side adapter for an authorized market-data provider. It can publish NIFTY 50, SENSEX, BANK NIFTY and other indices when the configured provider supplies the normalized response documented below. It does not include an exchange data subscription or provider credentials. Individual stock quotes and historical financial series remain unavailable unless supplied by an additional supported data source.
 
-Potential future capabilities include:
+## Live data configuration
 
-- Live NIFTY 50 data.
-- BANK NIFTY and SENSEX.
-- Individual stock prices.
-- Live dividend
+DNX INDICATES no longer ships placeholder company, dividend, index-price, or historical-report figures as current data. Empty or unconfigured sources are shown as unavailable.
+
+### Market indices provider
+
+Configure these server-side environment variables in Vercel (or in your local `.env.local`):
+
+- `DNX_MARKET_DATA_URL`: HTTPS endpoint for your licensed market-data provider.
+- `DNX_MARKET_DATA_TOKEN`: optional bearer token for that provider. Keep it private; never expose it as a `NEXT_PUBLIC_*` variable.
+
+The provider endpoint must return JSON in this normalized shape:
+
+```json
+{
+  "indices": [
+    {
+      "name": "NIFTY 50",
+      "value": 24123.45,
+      "change": 0.42,
+      "up": true,
+      "points": [24000, 24040, 24100, 24123.45],
+      "asOf": "2026-11-30T10:00:00+05:30"
+    }
+  ]
+}
+```
+
+The server-side adapter at `/api/market/indices` validates the response and refreshes the dashboard every 60 seconds. The endpoint does not scrape undocumented exchange APIs or bypass provider licensing. No live index values appear until a provider URL and any required credentials are configured.
+
+### Company and dividend records
+
+Company records are loaded from the configured private owner-data store or imported through the developer console. The public company endpoint returns an empty list when no saved dataset exists; it no longer substitutes bundled sample companies. Automatically synchronized dividend announcements still require `DATABASE_URL` and an authorized `DNX_DIVIDEND_FEED_URL`. Manual dividend entries remain separate from the automatic verified feed.

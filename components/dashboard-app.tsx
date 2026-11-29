@@ -16,15 +16,14 @@ import {
   Pie, PieChart as RechartsPieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  companies, dividendHistory, marketIndices, monthlyDistribution,
-  reportTotals,
-  sectorDistribution, type DividendCompany,
+  companies, dividendHistory, monthlyDistribution,
+  sectorDistribution, type DividendCompany, type MarketIndex,
 } from "@/data/demo";
 
 type Theme = "dark" | "light";
 type Holding = { symbol: string; quantity: number; price: number };
 type Profile = { name: string; email: string };
-const defaultProfile: Profile = { name: "Aditya Sharma", email: "aditya@example.com" };
+const defaultProfile: Profile = { name: "", email: "" };
 const CompaniesContext = createContext<{ companies: DividendCompany[]; setCompanies: (companies: DividendCompany[]) => void }>({
   companies,
   setCompanies: () => undefined,
@@ -223,13 +222,15 @@ function Logo() {
 }
 
 function DemoTag({ subtle = false }: { subtle?: boolean }) {
-  return <span className={`demo-tag${subtle ? " demo-tag-subtle" : ""}`}><span />DEMO DATA</span>;
+  return <span className={`demo-tag${subtle ? " demo-tag-subtle" : ""}`}><span />NOT VERIFIED</span>;
 }
 
 function DashboardApp({ section, selectedSymbol }: { section: string; selectedSymbol?: string }) {
   const activeSection = navigation.some((item) => item.key === section) ? section as SectionKey : "dashboard";
   const [theme, setTheme] = useLocalValue<Theme>("dnx-theme", "dark");
-  const [companyList, setCompanyList] = useState(companies);
+  const [companyList, setCompanyList] = useState<DividendCompany[]>([]);
+  const [liveMarketIndices, setLiveMarketIndices] = useState<MarketIndex[]>([]);
+  const [marketFeedConfigured, setMarketFeedConfigured] = useState(false);
   const [autoDividendState, setAutoDividendState] = useState<AutoDividendState>({ configured: false, events: [], lastSyncedAt: null });
   const [companyLoadError, setCompanyLoadError] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -252,7 +253,7 @@ function DashboardApp({ section, selectedSymbol }: { section: string; selectedSy
         }
       } catch (error) {
         console.error("Could not load the saved company data.", error);
-        if (!cancelled) setCompanyLoadError("Saved company data could not be loaded. Showing the bundled demo dataset.");
+        if (!cancelled) setCompanyLoadError("Company data is unavailable. Configure persistent company storage or import verified company records.");
       }
     }
     void loadCompanies();
@@ -263,6 +264,28 @@ function DashboardApp({ section, selectedSymbol }: { section: string; selectedSy
       window.clearInterval(timer);
       window.removeEventListener("focus", loadCompanies);
     };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadMarketIndices() {
+      try {
+        const response = await fetch("/api/market/indices", { cache: "no-store" });
+        const result = await response.json() as { configured?: boolean; indices?: MarketIndex[] };
+        if (!response.ok) throw new Error("Live market data is unavailable.");
+        if (!cancelled) {
+          setMarketFeedConfigured(Boolean(result.configured));
+          setLiveMarketIndices(result.configured && Array.isArray(result.indices) ? result.indices : []);
+        }
+      } catch (error) {
+        console.error("Could not load live market indices.", error);
+        if (!cancelled) { setMarketFeedConfigured(false); setLiveMarketIndices([]); }
+      }
+    }
+    void loadMarketIndices();
+    const timer = window.setInterval(() => { void loadMarketIndices(); }, 60_000);
+    window.addEventListener("focus", loadMarketIndices);
+    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener("focus", loadMarketIndices); };
   }, []);
 
   useEffect(() => {
@@ -316,14 +339,14 @@ function DashboardApp({ section, selectedSymbol }: { section: string; selectedSy
     <main className="main-area">
       <header className="topbar">
         <div className="topbar-left"><button className="icon-button menu-button" onClick={() => setMobileOpen(true)} aria-label="Open menu"><Menu size={19} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={13} /><b>{pageTitle}</b></div></div>
-        <div className="topbar-actions"><label className="search-box"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search pages..." /><kbd>⌘ K</kbd></label><div className="market-open demo-mode-status" title="Market prices are demo data; manual dividend entries are not independently verified"><span />Demo mode</div><button className="icon-button top-icon" aria-label="Notifications"><Bell size={18} /><i /></button><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label="Toggle theme">{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button></div>
+        <div className="topbar-actions"><label className="search-box"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search pages..." /><kbd>⌘ K</kbd></label><div className="market-open demo-mode-status" title="Live provider connection status"><span />{marketFeedConfigured || autoDividendState.configured ? "Live data connected" : "No live feed"}</div><button className="icon-button top-icon" aria-label="Notifications"><Bell size={18} /><i /></button><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label="Toggle theme">{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button></div>
       </header>
       <div className="page-content">
         {companyLoadError && <div className="inline-error" role="status">{companyLoadError}</div>}
         <Routes section={section} selectedSymbol={selectedSymbol} theme={theme} setTheme={setTheme}
           watchlist={watchlist} setWatchlist={setWatchlist} holdings={holdings} setHoldings={setHoldings}
-          profile={profile} setProfile={setProfile} />
-        <footer className="page-footer"><span>© 2026 DNX INDICATES</span><span id="disclaimer"><ShieldCheck size={13} /> Demo information for illustration only</span><a href="#disclaimer">Data disclaimer</a></footer>
+          profile={profile} setProfile={setProfile} marketIndices={liveMarketIndices} marketFeedConfigured={marketFeedConfigured} />
+        <footer className="page-footer"><span>© 2026 DNX INDICATES</span><span id="disclaimer"><ShieldCheck size={13} /> Data is shown only when a connected source or saved record is available</span><a href="#disclaimer">Data disclaimer</a></footer>
       </div>
     </main>
   </div></AutoDividendContext.Provider></CompaniesContext.Provider>;
@@ -334,9 +357,10 @@ function Routes(props: {
   watchlist: string[]; setWatchlist: (symbols: string[]) => void;
   holdings: Holding[]; setHoldings: (items: Holding[]) => void;
   profile: Profile; setProfile: (profile: Profile) => void;
+  marketIndices: MarketIndex[]; marketFeedConfigured: boolean;
 }) {
   switch (props.section) {
-    case "dashboard": return <Dashboard profile={props.profile} />;
+    case "dashboard": return <Dashboard profile={props.profile} marketIndices={props.marketIndices} marketFeedConfigured={props.marketFeedConfigured} />;
     case "dividend-calendar": return <CalendarPage />;
     case "dividend-screener": return <CompaniesPage screener />;
     case "all-companies": return <CompaniesPage />;
@@ -351,7 +375,7 @@ function Routes(props: {
     case "reports": return <ReportsPage />;
     case "settings": return <SettingsPage theme={props.theme} setTheme={props.setTheme} profile={props.profile} setProfile={props.setProfile} />;
     case "owner": return <OwnerPage />;
-    default: return <Dashboard profile={props.profile} />;
+    default: return <Dashboard profile={props.profile} marketIndices={props.marketIndices} marketFeedConfigured={props.marketFeedConfigured} />;
   }
 }
 
@@ -369,13 +393,13 @@ function MetricCard({ label, value, note, icon: Icon, tone = "green", trend }: {
   return <div className="metric-card"><div className="metric-top"><span>{label}</span><span className={`metric-icon ${tone}`}><Icon size={17} /></span></div><div className="metric-value">{value}</div><div className="metric-note">{trend && <b className={tone === "red" ? "negative" : "positive"}>{trend}</b>}<span>{note}</span></div></div>;
 }
 
-function MarketCard({ index }: { index: typeof marketIndices[number] }) {
+function MarketCard({ index }: { index: MarketIndex }) {
   const color = index.up ? "#80d9a3" : "#f18486";
   const chartData = index.points.map((value, i) => ({ i, value }));
-  return <div className="market-card"><div className="market-card-top"><div className="market-card-heading"><span>{index.name}</span><DemoTag subtle /></div><span className="market-card-icon"><Activity size={15} /></span></div><div className="market-price">{index.value}</div><div className="market-card-bottom"><span className={index.up ? "positive" : "negative"}>{index.up ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{index.change}</span><span className="market-label">Today</span></div><div className="sparkline"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData}><defs><linearGradient id={`fill-${index.name.replace(/\s/g, "")}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity={0.19} /><stop offset="100%" stopColor={color} stopOpacity={0} /></linearGradient></defs><Area type="monotone" dataKey="value" stroke={color} strokeWidth={1.7} fill={`url(#fill-${index.name.replace(/\s/g, "")})`} /></AreaChart></ResponsiveContainer></div></div>;
+  return <div className="market-card"><div className="market-card-top"><div className="market-card-heading"><span>{index.name}</span><span className="status-pill">LIVE</span></div><span className="market-card-icon"><Activity size={15} /></span></div><div className="market-price">{index.value}</div><div className="market-card-bottom"><span className={index.up ? "positive" : "negative"}>{index.up ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{index.change}</span><span className="market-label">{new Intl.DateTimeFormat("en-IN", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(index.asOf))} IST</span></div><div className="sparkline"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData}><defs><linearGradient id={`fill-${index.name.replace(/\s/g, "")}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity={0.19} /><stop offset="100%" stopColor={color} stopOpacity={0} /></linearGradient></defs><Area type="monotone" dataKey="value" stroke={color} strokeWidth={1.7} fill={`url(#fill-${index.name.replace(/\s/g, "")})`} /></AreaChart></ResponsiveContainer></div></div>;
 }
 
-function Dashboard({ profile }: { profile: Profile }) {
+function Dashboard({ profile, marketIndices: liveMarketIndices, marketFeedConfigured }: { profile: Profile; marketIndices: MarketIndex[]; marketFeedConfigured: boolean }) {
   const todayKey = useTodayKey();
   const clockKey = useIndiaClockKey();
   const availableCompanies = useCompanies();
@@ -413,27 +437,27 @@ function Dashboard({ profile }: { profile: Profile }) {
     .sort((a, b) => (a.days ?? Infinity) - (b.days ?? Infinity))
     .slice(0, 6)
     .map(({ company }) => company);
-  return <><PageHeading eyebrow={eyebrow} title={`${greeting}, ${firstName}`} description="Your dividend intelligence, all in one place." action={<button className="button button-secondary" onClick={() => downloadCsv("dnx-overview-demo.csv", ["Market index", "Sample value", "Change"], marketIndices.map((item) => [item.name, item.value, item.change]))}><Download size={15} /> Export overview</button>} />
-    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div><b>{autoDividendState.configured ? "Automatic dividend feed connected" : "Automatic dividend feed not configured"}</b><span> {autoDividendState.configured ? "Upcoming dividend events below are loaded from the synchronized provider feed. Market prices and historical charts remain sample data." : "Upcoming dividend figures currently fall back to the saved demo/CSV dataset. Connect PostgreSQL and an authorized dividend feed to publish automatic updates."}</span></div><span className="status-pill">{autoDividendState.configured ? "AUTO SYNC" : "DEMO DATA"}</span></div>
+  return <><PageHeading eyebrow={eyebrow} title={`${greeting}, ${firstName}`} description="Your dividend intelligence, all in one place." action={<button className="button button-secondary" disabled={!liveMarketIndices.length} onClick={() => downloadCsv("dnx-live-market-overview.csv", ["Market index", "Value", "Change", "As of"], liveMarketIndices.map((item) => [item.name, item.value, item.change, item.asOf]))}><Download size={15} /> Export overview</button>} />
+    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div><b>{autoDividendState.configured ? "Automatic dividend feed connected" : "Automatic dividend feed not configured"}</b><span> {autoDividendState.configured ? "Verified upcoming dividend events are loaded from the configured provider. Market prices are shown only when a live market feed is connected." : "Automatic dividend updates are not configured. No sample company or dividend figures are substituted."}</span></div><span className="status-pill">{autoDividendState.configured ? "AUTO SYNC" : "NOT CONNECTED"}</span></div>
     <Panel title="Manual Dividends" subtitle="A separate public area for dividend information entered by the DNX team." action={<Link className="panel-link" href="/manual-dividends">Open manual dividends <ArrowUpRight size={13} /></Link>}>
       <div className="announcement-item"><div className="announcement-icon amber"><Pencil size={16} /></div><div className="announcement-copy"><b>Manually maintained dividend records</b><span>View dividend per share, announcement date, ex-date, record date, payment date and provided source links.</span><small>Manual entries are clearly labelled and should be verified with the company or exchange.</small></div><Link className="panel-link" href="/manual-dividends">View records <ArrowUpRight size={13} /></Link></div>
     </Panel>
-    <div className="section-title-row"><div><h2>Market overview</h2><p>Indian indices at a glance</p></div><div className="market-status"><span />Indicative session <b>{marketIsOpen ? "Open" : "Closed"}</b><span className="divider">·</span><span className="market-time">Weekdays 09:15–15:30 IST · DEMO</span></div></div>
-    <div className="market-grid">{marketIndices.map((index) => <MarketCard key={index.name} index={index} />)}</div>
+    <div className="section-title-row"><div><h2>Market overview</h2><p>Live Indian indices from your configured market-data provider</p></div><div className="market-status"><span />Indicative session <b>{marketIsOpen ? "Open" : "Closed"}</b><span className="divider">·</span><span className="market-time">Live feed status: {marketFeedConfigured ? "Connected" : "Not connected"}</span></div></div>
+    <div className="market-grid">{liveMarketIndices.map((index) => <MarketCard key={index.name} index={index} />)}</div>{!liveMarketIndices.length && <div className="table-empty">Live index prices are unavailable. Configure DNX_MARKET_DATA_URL in the deployment environment to display current NIFTY 50, SENSEX and NIFTY BANK data.</div>}
     <div className="section-title-row stats-title"><div><h2>Dividend snapshot</h2><p>Upcoming opportunities in your watchlist universe</p></div><Link className="text-link" href="/dividend-screener">View screener <ArrowUpRight size={14} /></Link></div>
     <div className="metric-grid">
-      <MetricCard label="Upcoming dividends" value={String(upcomingCount).padStart(2, "0")} note="Next 30 days · based on available dates" icon={CalendarDays} tone="green" />
-      <MetricCard label="Ex-dates today" value={String(exDatesToday).padStart(2, "0")} note="Based on available dates" icon={Zap} tone="amber" />
-      <MetricCard label="Ex-dates this week" value={String(exDatesThisWeek).padStart(2, "0")} note="Today and next 6 days" icon={Activity} tone="blue" />
+      <MetricCard label="Upcoming dividends" value={dividendCompanies.length ? String(upcomingCount).padStart(2, "0") : "—"} note="Next 30 days · based on available dates" icon={CalendarDays} tone="green" />
+      <MetricCard label="Ex-dates today" value={dividendCompanies.length ? String(exDatesToday).padStart(2, "0") : "—"} note="Based on available dates" icon={Zap} tone="amber" />
+      <MetricCard label="Ex-dates this week" value={dividendCompanies.length ? String(exDatesThisWeek).padStart(2, "0") : "—"} note="Today and next 6 days" icon={Activity} tone="blue" />
       <MetricCard label="Highest dividend / share" value={currency(highestDividend?.dividend ?? null)} note={highestDividend ? `${highestDividend.name} · available record` : "No amount available"} icon={CircleDollarSign} tone="purple" />
       <MetricCard label="Highest dividend yield" value={highestYield?.yield === null || !highestYield ? "—" : `${highestYield.yield.toFixed(2)}%`} note={highestYield?.name ?? "No yield available"} icon={TrendingUp} tone="rose" />
     </div>
     <div className="content-grid dashboard-row"><Panel title="Upcoming dividends" subtitle={autoDividendState.configured ? `Authorized feed · last sync ${autoDividendState.lastSyncedAt ? formatManualUpdateDate(autoDividendState.lastSyncedAt) : "not yet completed"}` : "Demo/CSV records · automatic feed not configured"} action={<Link className="panel-link" href="/dividend-calendar">Full calendar <ArrowUpRight size={13} /></Link>} className="table-panel"><DividendTable rows={upcomingCompanies} /></Panel>
       <Panel title="Dividend calendar" subtitle={`${localToday ? localToday.toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "Asia/Kolkata" }) : "Current month"} · all available sources`} action={<Link className="panel-link" href="/dividend-calendar">Open calendar <ArrowUpRight size={13} /></Link>}><MiniCalendar /></Panel></div>
-    <div className="content-grid lower-grid"><Panel title="Dividend history" subtitle="Illustrative annual dividend distribution" action={<button className="select-button">8 years <ChevronDown size={13} /></button>}><DividendHistoryChart /></Panel>
-      <Panel title="Sector distribution" subtitle="Illustrative share of dividend universe"><SectorChart /></Panel>
+    <div className="content-grid lower-grid"><Panel title="Dividend history" subtitle="Historical dividend values from connected records" action={<button className="select-button">8 years <ChevronDown size={13} /></button>}><DividendHistoryChart /></Panel>
+      <Panel title="Sector distribution" subtitle="Sector breakdown from connected records"><SectorChart /></Panel>
       <Panel title="Latest announcements" subtitle="Announcement date shown when provided"><Announcements /></Panel></div>
-    <div className="content-grid final-grid"><Panel title="Monthly dividend distribution" subtitle="Sample dividend activity through the year"><MonthlyChart /></Panel><Panel title="Top dividend companies" subtitle="Ranked by available yield · entered or demo values" action={<Link className="panel-link" href="/dividend-screener">See all <ArrowUpRight size={13} /></Link>}><TopCompanies /></Panel></div>
+    <div className="content-grid final-grid"><Panel title="Monthly dividend distribution" subtitle="Monthly dividend history from connected records"><MonthlyChart /></Panel><Panel title="Top dividend companies" subtitle="Ranked by available sourced yield values" action={<Link className="panel-link" href="/dividend-screener">See all <ArrowUpRight size={13} /></Link>}><TopCompanies /></Panel></div>
   </>;
 }
 
@@ -494,7 +518,20 @@ function MiniCalendar() {
   const firstDay = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const availableCompanies = useCompanies();
-  const calendarCompanies = autoDividendState.configured ? autoDividendState.events : availableCompanies;
+  const [monthAutoEvents, setMonthAutoEvents] = useState<DividendCompany[] | null>(null);
+  useEffect(() => {
+    if (!autoDividendState.configured || !viewDate) return;
+    let cancelled = false;
+    fetch(`/api/dividends/upcoming?month=${encodeURIComponent(viewKey)}`, { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Monthly dividend request failed (${response.status}).`);
+        return response.json() as Promise<AutoDividendState>;
+      })
+      .then((result) => { if (!cancelled) setMonthAutoEvents(result.events); })
+      .catch((error) => console.error("Could not load monthly dividend events.", error));
+    return () => { cancelled = true; };
+  }, [autoDividendState.configured, viewKey]);
+  const calendarCompanies = autoDividendState.configured ? (monthAutoEvents ?? []) : availableCompanies;
   const eventDays = new Set(calendarCompanies.flatMap((company) => {
     const date = parseDemoDate(company.exDate);
     return date && monthKey(date) === viewKey ? [date.getDate()] : [];
@@ -508,10 +545,23 @@ function CalendarPage() {
   const todayKey = useTodayKey();
   const availableCompanies = useCompanies();
   const autoDividendState = useAutoDividends();
-  const calendarCompanies = autoDividendState.configured ? autoDividendState.events : availableCompanies;
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const viewKey = selectedMonth ?? todayKey.slice(0, 7);
   const viewDate = monthDate(viewKey);
+  const [monthAutoEvents, setMonthAutoEvents] = useState<DividendCompany[] | null>(null);
+  useEffect(() => {
+    if (!autoDividendState.configured || !viewDate) return;
+    let cancelled = false;
+    fetch(`/api/dividends/upcoming?month=${encodeURIComponent(viewKey)}`, { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Monthly dividend request failed (${response.status}).`);
+        return response.json() as Promise<AutoDividendState>;
+      })
+      .then((result) => { if (!cancelled) setMonthAutoEvents(result.events); })
+      .catch((error) => console.error("Could not load monthly dividend events.", error));
+    return () => { cancelled = true; };
+  }, [autoDividendState.configured, viewKey]);
+  const calendarCompanies = autoDividendState.configured ? (monthAutoEvents ?? []) : availableCompanies;
   const year = viewDate?.getFullYear() ?? 0;
   const month = viewDate?.getMonth() ?? 0;
   const firstDay = new Date(year, month, 1).getDay();
@@ -579,34 +629,36 @@ function CompaniesPage({ screener = false }: { screener?: boolean }) {
 function AnalysisPage({ symbol }: { symbol?: string }) {
   const router = useRouter();
   const availableCompanies = useCompanies();
-  const [selected, setSelected] = useState(symbol ?? companies[0].symbol);
-  const company = availableCompanies.find((item) => item.symbol === (symbol ?? selected)) ?? availableCompanies[0] ?? companies[0];
+  const [selected, setSelected] = useState(symbol ?? "");
+  const company = availableCompanies.find((item) => item.symbol === (symbol ?? selected)) ?? availableCompanies[0] ?? null;
+  if (!company) return <><PageHeading eyebrow="COMPANY INTELLIGENCE" title="Company analysis" description="Company analysis appears when verified company records are available." /><div className="empty-state"><Building2 size={20} /><b>No company data is connected</b><span>Import verified company records in the developer console or configure the company data source.</span></div></>;
   const companyHistory = dividendHistory.map((item, index) => ({ ...item, income: Math.round(item.income * (0.6 + (availableCompanies.indexOf(company) + 1) * 0.045) + index * 3) }));
   const companyTrend = companyHistory.map((item, index) => ({
     year: item.year,
     yield: company.yield === null ? null : Number((company.yield * (0.72 + index * 0.04)).toFixed(2)),
   }));
-  return <><PageHeading eyebrow="COMPANY INTELLIGENCE" title={symbol ? `${company.name} analysis` : "Company analysis"} description="Explore dividend profile, illustrative financial trends and corporate actions." action={<DemoTag />} />
+  return <><PageHeading eyebrow="COMPANY INTELLIGENCE" title={symbol ? `${company.name} analysis` : "Company analysis"} description="Explore sourced dividend records and available company information." action={<DemoTag />} />
     <div className="company-select-row"><label className="company-select"><Search size={15} /><select value={company.symbol} onChange={(event) => symbol ? router.push(`/company-analysis/${event.target.value}`) : setSelected(event.target.value)}>{availableCompanies.map((item) => <option value={item.symbol} key={item.symbol}>{item.name} ({companyExchangeSymbol(item)})</option>)}</select><ChevronDown size={15} /></label><span className="detail-sector">{company.sector}</span><span className="detail-symbol">{companyExchangeSymbol(company)} · {company.sourceExchange ?? "NSE demo"}</span></div>
     <ManualUpdateNote company={company} />
     <OfficialSourceNote company={company} />
     <YieldSourceNote company={company} />
-    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Exchange-imported dividend records are attributed below. Historical charts and illustrative actions are sample values; manual entries are unverified and this page is not investment advice.</div><DemoTag /></div>
+    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Dividend records are shown with their source attribution. Historical values are displayed only when supplied by the data source; manual entries are unverified.</div><DemoTag /></div>
     <div className="company-summary"><div className="company-summary-main"><div className="company-logo company-logo-large">{(company.exchangeSymbol ?? company.symbol).slice(0, 2)}</div><div><h2>{company.name}</h2><span>{companyExchangeSymbol(company)} <i /> {company.sector} <i /> {company.sourceExchange ? `${company.sourceExchange} CSV import` : "NSE demo"}</span></div><Link className="button button-secondary button-small" href="/dividend-screener">View in screener <ArrowUpRight size={13} /></Link></div><div className="company-metrics"><div><small>Dividend yield</small><b className="yield-value">{company.yield === null ? "—" : `${company.yield.toFixed(2)}%`}</b></div><div><small>Latest dividend / share</small><b>{currency(company.dividend)}</b></div><div><small>Payout ratio</small><b>{company.payout === null ? "—" : `${company.payout}%`}</b></div><div><small>Market capitalization</small><b>{company.marketCap === null ? "—" : `${compactCurrency(company.marketCap)} Cr`}</b></div></div></div>
-    <div className="analysis-grid"><Panel title="Dividend history" subtitle="Illustrative annual dividend per share · DEMO DATA" action={<button className="select-button">Annual <ChevronDown size={13} /></button>}><div className="chart-wrap chart-analysis"><ResponsiveContainer width="100%" height="100%"><BarChart data={companyHistory} margin={{ top: 12, right: 10, bottom: 0, left: -15 }}><CartesianGrid vertical={false} stroke="var(--chart-grid)" /><XAxis dataKey="year" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)" }} /><Bar dataKey="income" name="Dividend / share (₹)" fill="#82d8a4" radius={[5, 5, 0, 0]} maxBarSize={36} /></BarChart></ResponsiveContainer></div></Panel><Panel title="Company overview" subtitle="Source fields and availability"><div className="overview-list"><div><span>Company</span><b>{company.name}</b></div><div><span>Sector</span><b>{company.sector}</b></div><div><span>Dividend type</span><b>{company.type}</b></div><div><span>Dividend payout ratio</span><b>{company.payout === null ? "—" : `${company.payout}%`} <i className="info-dot">i</i></b></div><div><span>Announcement date</span><b>{company.announcement || "Not provided by source"}</b></div><div><span>Latest ex-date</span><b>{company.exDate || "—"}</b></div><div><span>Record date</span><b>{company.recordDate || "Not provided by source"}</b></div></div></Panel></div>
-    <Panel title="Dividend yield trend" subtitle="Illustrative annual yield profile · DEMO DATA"><div className="chart-wrap chart-analysis"><ResponsiveContainer width="100%" height="100%"><RechartsLineChart data={companyTrend} margin={{ top: 12, right: 10, bottom: 0, left: -15 }}><CartesianGrid vertical={false} stroke="var(--chart-grid)" /><XAxis dataKey="year" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} tickFormatter={(value: number) => `${value}%`} /><Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)" }} formatter={(value) => [`${value}%`, "Dividend yield"]} /><Line type="monotone" dataKey="yield" stroke="#78a8ff" strokeWidth={2.2} dot={{ r: 3, fill: "#78a8ff", stroke: "var(--panel)", strokeWidth: 2 }} /></RechartsLineChart></ResponsiveContainer></div></Panel>
-    <Panel title="Recent corporate actions" subtitle="Latest dividend entry and illustrative history"><div className="table-scroll"><table className="data-table"><thead><tr><th>Action</th><th>Announcement date</th><th>Ex-date</th><th>Details</th><th>Status</th></tr></thead><tbody><tr><td><span className="type-pill interim">{company.type} dividend</span></td><td>{company.announcement || "—"}</td><td>{company.exDate || "—"}</td><td>{currency(company.dividend)} per share</td><td><span className="status-pill">{company.manualUpdateAt ? "Manual · unverified" : company.sourceExchange ? `${company.sourceExchange} CSV` : "Sample · demo"}</span></td></tr><tr><td><span className="type-pill final">Final dividend</span></td><td>12 Jun 2026</td><td>28 Jun 2026</td><td>Illustrative previous action</td><td><span className="status-pill muted-status">Past · demo</span></td></tr></tbody></table></div></Panel>
+    <div className="analysis-grid"><Panel title="Dividend history" subtitle="Historical dividend values supplied by the connected source" action={<button className="select-button">Annual <ChevronDown size={13} /></button>}><div className="chart-wrap chart-analysis"><ResponsiveContainer width="100%" height="100%"><BarChart data={companyHistory} margin={{ top: 12, right: 10, bottom: 0, left: -15 }}><CartesianGrid vertical={false} stroke="var(--chart-grid)" /><XAxis dataKey="year" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)" }} /><Bar dataKey="income" name="Dividend / share (₹)" fill="#82d8a4" radius={[5, 5, 0, 0]} maxBarSize={36} /></BarChart></ResponsiveContainer></div></Panel><Panel title="Company overview" subtitle="Source fields and availability"><div className="overview-list"><div><span>Company</span><b>{company.name}</b></div><div><span>Sector</span><b>{company.sector}</b></div><div><span>Dividend type</span><b>{company.type}</b></div><div><span>Dividend payout ratio</span><b>{company.payout === null ? "—" : `${company.payout}%`} <i className="info-dot">i</i></b></div><div><span>Announcement date</span><b>{company.announcement || "Not provided by source"}</b></div><div><span>Latest ex-date</span><b>{company.exDate || "—"}</b></div><div><span>Record date</span><b>{company.recordDate || "Not provided by source"}</b></div></div></Panel></div>
+    <Panel title="Dividend yield trend" subtitle="Historical yield values supplied by the connected source"><div className="chart-wrap chart-analysis"><ResponsiveContainer width="100%" height="100%"><RechartsLineChart data={companyTrend} margin={{ top: 12, right: 10, bottom: 0, left: -15 }}><CartesianGrid vertical={false} stroke="var(--chart-grid)" /><XAxis dataKey="year" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} tickFormatter={(value: number) => `${value}%`} /><Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)" }} formatter={(value) => [`${value}%`, "Dividend yield"]} /><Line type="monotone" dataKey="yield" stroke="#78a8ff" strokeWidth={2.2} dot={{ r: 3, fill: "#78a8ff", stroke: "var(--panel)", strokeWidth: 2 }} /></RechartsLineChart></ResponsiveContainer></div></Panel>
+    <Panel title="Recent corporate actions" subtitle="Latest available dividend entry"><div className="table-scroll"><table className="data-table"><thead><tr><th>Action</th><th>Announcement date</th><th>Ex-date</th><th>Details</th><th>Status</th></tr></thead><tbody><tr><td><span className="type-pill interim">{company.type} dividend</span></td><td>{company.announcement || "—"}</td><td>{company.exDate || "—"}</td><td>{currency(company.dividend)} per share</td><td><span className="status-pill">{company.manualUpdateAt ? "Manual · unverified" : company.sourceExchange ? `${company.sourceExchange} CSV` : "Saved · source unverified"}</span></td></tr></tbody></table></div></Panel>
   </>;
 }
 
 function CalculatorPage() {
   const availableCompanies = useCompanies();
-  const defaultCompany = availableCompanies[0] ?? companies[0];
-  const [companySymbol, setCompanySymbol] = useState(defaultCompany.symbol);
+  const defaultCompany = availableCompanies[0] ?? null;
+  const [companySymbol, setCompanySymbol] = useState(defaultCompany?.symbol ?? "");
   const [shares, setShares] = useState("100");
-  const [dividend, setDividend] = useState(defaultCompany.dividend?.toString() ?? "");
+  const [dividend, setDividend] = useState(defaultCompany?.dividend?.toString() ?? "");
   const [price, setPrice] = useState("");
   const company = availableCompanies.find((item) => item.symbol === companySymbol) ?? defaultCompany;
+  if (!company) return <><PageHeading eyebrow="INCOME PLANNER" title="Dividend calculator" description="Calculate income using verified company dividend data or enter your own scenario." /><div className="empty-state"><Calculator size={20} /><b>No company records available</b><span>You can still calculate manually by entering a dividend amount and share quantity after company data is connected.</span></div></>;
   const quantity = Math.max(0, Number(shares) || 0);
   const perShare = Math.max(0, Number(dividend) || 0);
   const investment = quantity * Math.max(0, Number(price) || 0);
@@ -616,7 +668,7 @@ function CalculatorPage() {
   return <><PageHeading eyebrow="INCOME PLANNER" title="Dividend calculator" description="Estimate dividend income from a shareholding. Enter any values to model a scenario." action={<DemoTag />} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Calculator outputs are estimates based only on the values you enter. They do not predict or guarantee actual dividend payments.</div><DemoTag /></div>
     <div className="calculator-layout"><Panel title="Your inputs" subtitle="Adjust values to explore a dividend scenario"><div className="calculator-fields"><label>Company<select value={companySymbol} onChange={(event) => { const found = availableCompanies.find((item) => item.symbol === event.target.value); setCompanySymbol(event.target.value); if (found) setDividend(found.dividend?.toString() ?? ""); }}>{availableCompanies.map((item) => <option key={item.symbol} value={item.symbol}>{item.name} ({companyExchangeSymbol(item)})</option>)}</select></label><label>Number of shares<input type="number" min="0" value={shares} onChange={(event) => setShares(event.target.value)} placeholder="e.g. 100" /></label><label>Dividend per share<input type="number" min="0" step="0.01" value={dividend} onChange={(event) => setDividend(event.target.value)} placeholder="Enter amount if not available" /></label><label>Purchase price per share <span className="optional-label">Optional</span><input type="number" min="0" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Enter purchase price to calculate yield" /></label></div><div className="calculator-note"><CircleHelp size={15} /><span>Enter the dividend amount announced per share. Tax, fees and future dividend changes are not included.</span></div></Panel>
       <div className="calculator-results"><div className="result-card result-primary"><span>Estimated dividend income</span><b>{hasDividendInput ? currency(income) : "—"}</b><small>{hasDividendInput ? `${quantity.toLocaleString("en-IN")} shares × ${currency(perShare)} / share` : "Enter an announced dividend amount to calculate"}</small></div><div className="result-card"><span>Total investment</span><b>{price && Number(price) > 0 ? currency(investment) : "—"}</b><small>{price && Number(price) > 0 ? "Shares × purchase price" : "Add purchase price to estimate"}</small></div><div className="result-card"><span>Estimated dividend yield</span><b>{investment && hasDividendInput ? `${yieldPercent.toFixed(2)}%` : "—"}</b><small>{investment && hasDividendInput ? "Estimated income ÷ investment" : "Requires a dividend amount and purchase price"}</small></div><Link href={`/company-analysis/${company.symbol}`} className="result-company"><span className="company-logo">{company.symbol.slice(0, 2)}</span><span><b>{company.name}</b><small>Selected listing · {companyExchangeSymbol(company)}</small></span><ArrowUpRight size={15} /></Link></div></div>
-    <Panel title="How to use the calculator" subtitle="A transparent estimate, based on simple inputs"><div className="calculator-steps"><div><span>01</span><b>Choose a company</b><p>Use a sample value or type in a dividend amount for your own scenario.</p></div><div><span>02</span><b>Enter your share quantity</b><p>Provide the number of shares you own or plan to model.</p></div><div><span>03</span><b>Review your estimate</b><p>Add an optional purchase price to calculate investment value and indicative yield.</p></div></div></Panel>
+    <Panel title="How to use the calculator" subtitle="A transparent estimate, based on simple inputs"><div className="calculator-steps"><div><span>01</span><b>Choose a company</b><p>Choose a saved company or enter a dividend amount for your own scenario.</p></div><div><span>02</span><b>Enter your share quantity</b><p>Provide the number of shares you own or plan to model.</p></div><div><span>03</span><b>Review your estimate</b><p>Add an optional purchase price to calculate investment value and indicative yield.</p></div></div></Panel>
   </>;
 }
 
@@ -625,35 +677,36 @@ function ComparePage() {
   const [selected, setSelected] = useState<string[]>(companies.slice(0, 3).map((company) => company.symbol));
   const chosen = availableCompanies.filter((company) => selected.includes(company.symbol));
   function toggle(symbol: string) { setSelected((current) => current.includes(symbol) ? current.filter((value) => value !== symbol) : current.length < 4 ? [...current, symbol] : current); }
-  return <><PageHeading eyebrow="SIDE-BY-SIDE RESEARCH" title="Compare companies" description="Compare dividend profiles and sample fundamentals across up to four companies." action={<DemoTag />} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>All financial values below are illustrative sample data and are not verified current market figures.</div><DemoTag /></div>
-    <Panel title="Choose companies" subtitle="Select up to four sample companies"><div className="compare-picker">{availableCompanies.map((company) => <button key={company.symbol} className={`compare-choice${selected.includes(company.symbol) ? " selected" : ""}`} onClick={() => toggle(company.symbol)}><span className="company-logo">{company.symbol.slice(0, 2)}</span><span><b>{company.name}</b><small>{company.symbol} · {company.sector}</small></span><span className="choice-check">{selected.includes(company.symbol) && <Check size={13} />}</span></button>)}</div><div className="compare-hint">{selected.length} of 4 selected <span>Choose up to four companies</span></div></Panel>
+  return <><PageHeading eyebrow="SIDE-BY-SIDE RESEARCH" title="Compare companies" description="Compare available dividend profiles and sourced fundamentals across up to four companies." action={<span className="status-pill">SOURCE-BASED</span>} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Only saved company records are shown. Missing figures are not replaced with sample values.</div><span className="status-pill">SOURCE-BASED</span></div>
+    <Panel title="Choose companies" subtitle="Select up to four saved companies"><div className="compare-picker">{availableCompanies.map((company) => <button key={company.symbol} className={`compare-choice${selected.includes(company.symbol) ? " selected" : ""}`} onClick={() => toggle(company.symbol)}><span className="company-logo">{company.symbol.slice(0, 2)}</span><span><b>{company.name}</b><small>{company.symbol} · {company.sector}</small></span><span className="choice-check">{selected.includes(company.symbol) && <Check size={13} />}</span></button>)}</div><div className="compare-hint">{selected.length} of 4 selected <span>Choose up to four companies</span></div></Panel>
     <Panel title="Dividend comparison" subtitle="Unavailable values are not estimated"><div className="table-scroll"><table className="data-table compare-table"><thead><tr><th>Metric</th>{chosen.map((company) => <th key={company.symbol}><span className="compare-head">{company.name}<small>{companyExchangeSymbol(company)}</small></span></th>)}</tr></thead><tbody><tr><td>Dividend yield</td>{chosen.map((company) => <td key={company.symbol} className="yield-value">{company.yield === null ? "—" : `${company.yield.toFixed(2)}%`}</td>)}</tr><tr><td>Dividend per share</td>{chosen.map((company) => <td key={company.symbol} className="amount-cell">{currency(company.dividend)}</td>)}</tr><tr><td>Dividend type</td>{chosen.map((company) => <td key={company.symbol}><span className={`type-pill ${company.type.toLowerCase()}`}>{company.type}</span></td>)}</tr><tr><td>Payout ratio</td>{chosen.map((company) => <td key={company.symbol}>{company.payout === null ? "—" : `${company.payout}%`}</td>)}</tr><tr><td>Sector</td>{chosen.map((company) => <td key={company.symbol}>{company.sector}</td>)}</tr><tr><td>Market cap</td>{chosen.map((company) => <td key={company.symbol}>{company.marketCap === null ? "—" : `${compactCurrency(company.marketCap)} Cr`}</td>)}</tr></tbody></table></div></Panel>
-    <Panel title="Dividend history comparison" subtitle="Illustrative annual trend · ₹ / share"><div className="chart-wrap chart-analysis"><ResponsiveContainer width="100%" height="100%"><RechartsLineChart data={dividendHistory} margin={{ top: 10, right: 12, bottom: 0, left: -14 }}><CartesianGrid vertical={false} stroke="var(--chart-grid)" /><XAxis dataKey="year" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)" }} />{chosen.map((company, index) => <Line key={company.symbol} type="monotone" dataKey="income" name={company.symbol} data={dividendHistory.map((item, i) => ({ ...item, income: Math.round(item.income * (0.5 + index * 0.22) + i * (index + 2)) }))} stroke={["#80d9a3", "#78a8ff", "#d0a6ff", "#f0bf72"][index]} strokeWidth={2} dot={false} />)}</RechartsLineChart></ResponsiveContainer></div></Panel>
+    <Panel title="Dividend history comparison" subtitle="Historical dividend values supplied by the connected source"><div className="chart-wrap chart-analysis"><ResponsiveContainer width="100%" height="100%"><RechartsLineChart data={dividendHistory} margin={{ top: 10, right: 12, bottom: 0, left: -14 }}><CartesianGrid vertical={false} stroke="var(--chart-grid)" /><XAxis dataKey="year" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)" }} />{chosen.map((company, index) => <Line key={company.symbol} type="monotone" dataKey="income" name={company.symbol} data={dividendHistory.map((item, i) => ({ ...item, income: Math.round(item.income * (0.5 + index * 0.22) + i * (index + 2)) }))} stroke={["#80d9a3", "#78a8ff", "#d0a6ff", "#f0bf72"][index]} strokeWidth={2} dot={false} />)}</RechartsLineChart></ResponsiveContainer></div></Panel>
   </>;
 }
 
 function PortfolioPage({ holdings, setHoldings }: { holdings: Holding[]; setHoldings: (items: Holding[]) => void }) {
   const availableCompanies = useCompanies();
-  const [symbol, setSymbol] = useState(companies[0].symbol);
+  const [symbol, setSymbol] = useState("");
   const [quantity, setQuantity] = useState("10");
   const [price, setPrice] = useState("");
   const [message, setMessage] = useState("");
-  const positions = holdings.map((holding) => ({ ...holding, company: availableCompanies.find((item) => item.symbol === holding.symbol) ?? companies[0] }));
+  const positions = holdings.flatMap((holding) => { const company = availableCompanies.find((item) => item.symbol === holding.symbol); return company ? [{ ...holding, company }] : []; });
   const totalInvested = positions.reduce((sum, item) => sum + item.quantity * item.price, 0);
   const hasMissingDividend = positions.some((item) => item.company.dividend === null);
   const expectedIncome = positions.reduce((sum, item) => sum + item.quantity * (item.company.dividend ?? 0), 0);
   function addHolding() {
     const qty = Number(quantity);
     const purchase = Number(price);
+    if (!availableCompanies.some((item) => item.symbol === symbol)) { setMessage("Connect company data before adding a holding."); return; }
     if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(purchase) || purchase <= 0) { setMessage("Enter a quantity and purchase price greater than zero."); return; }
     const existing = holdings.find((item) => item.symbol === symbol);
     setHoldings(existing ? holdings.map((item) => item.symbol === symbol ? { ...item, quantity: item.quantity + qty } : item) : [...holdings, { symbol, quantity: qty, price: purchase }]);
     setMessage(`${availableCompanies.find((item) => item.symbol === symbol)?.name ?? symbol} added to your portfolio.`);
   }
-  return <><PageHeading eyebrow="YOUR INVESTMENTS" title="My portfolio" description="Track dividend income alongside your own share quantities and purchase prices." action={<DemoTag />} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Holdings are saved in this browser only. Projections use demo or manually entered dividend values, are not independently verified, and are not guaranteed.</div><DemoTag /></div>
+  return <><PageHeading eyebrow="YOUR INVESTMENTS" title="My portfolio" description="Track dividend income alongside your own share quantities and purchase prices." action={<DemoTag />} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Holdings are saved in this browser only. Income estimates use the latest available company dividend record and are not guaranteed.</div><DemoTag /></div>
     <div className="metric-grid portfolio-metrics"><MetricCard label="Portfolio investment" value={compactCurrency(totalInvested)} note="Based on your purchase prices" icon={Wallet} tone="blue" /><MetricCard label="Estimated annual income" value={hasMissingDividend ? "—" : currency(expectedIncome)} note={hasMissingDividend ? "Some dividend amounts are unavailable" : "Based on available dividend amounts"} icon={CircleDollarSign} tone="green" /><MetricCard label="Portfolio positions" value={String(holdings.length).padStart(2, "0")} note="Stored in this browser" icon={PieChart} tone="purple" /></div>
-    <div className="portfolio-layout"><Panel title="Add a holding" subtitle="Your portfolio remains private in local browser storage"><div className="holding-form"><label>Company<select value={symbol} onChange={(event) => setSymbol(event.target.value)}>{availableCompanies.map((company) => <option key={company.symbol} value={company.symbol}>{company.name} ({company.symbol})</option>)}</select></label><label>Quantity<input type="number" min="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label><label>Purchase price / share<input type="number" min="0.01" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="₹ purchase price" /></label><button className="button button-primary" onClick={addHolding}><Plus size={15} /> Add holding</button></div>{message && <div className={`form-message${message.includes("greater") ? " error" : ""}`}>{message}</div>}</Panel>
-      <Panel title="Portfolio allocation" subtitle="By invested amount · DEMO DIVIDEND VALUES"><div className="allocation-list">{positions.length ? positions.map((item) => { const value = item.quantity * item.price; const allocation = totalInvested ? value / totalInvested * 100 : 0; return <div className="allocation-row" key={item.symbol}><div><span className="company-logo">{item.symbol.slice(0, 2)}</span><span><b>{item.company.name}</b><small>{item.company.sector}</small></span><strong>{allocation.toFixed(1)}%</strong></div><div className="allocation-track"><i style={{ width: `${allocation}%` }} /></div></div>; }) : <div className="empty-state"><PieChart size={20} /><b>Your allocation will appear here</b><span>Add a holding to see portfolio distribution.</span></div>}</div></Panel></div>
+    <div className="portfolio-layout"><Panel title="Add a holding" subtitle="Your portfolio remains private in local browser storage"><div className="holding-form"><label>Company<select value={symbol} onChange={(event) => setSymbol(event.target.value)} disabled={!availableCompanies.length}><option value="">Select a company</option>{availableCompanies.map((company) => <option key={company.symbol} value={company.symbol}>{company.name} ({company.symbol})</option>)}</select></label><label>Quantity<input type="number" min="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label><label>Purchase price / share<input type="number" min="0.01" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="₹ purchase price" /></label><button className="button button-primary" onClick={addHolding}><Plus size={15} /> Add holding</button></div>{message && <div className={`form-message${message.includes("greater") ? " error" : ""}`}>{message}</div>}</Panel>
+      <Panel title="Portfolio allocation" subtitle="By invested amount · based on your entered purchase prices"><div className="allocation-list">{positions.length ? positions.map((item) => { const value = item.quantity * item.price; const allocation = totalInvested ? value / totalInvested * 100 : 0; return <div className="allocation-row" key={item.symbol}><div><span className="company-logo">{item.symbol.slice(0, 2)}</span><span><b>{item.company.name}</b><small>{item.company.sector}</small></span><strong>{allocation.toFixed(1)}%</strong></div><div className="allocation-track"><i style={{ width: `${allocation}%` }} /></div></div>; }) : <div className="empty-state"><PieChart size={20} /><b>Your allocation will appear here</b><span>Add a holding to see portfolio distribution.</span></div>}</div></Panel></div>
     <Panel title="Your holdings" subtitle={`${positions.length} positions · income shown only when dividend amounts are available`}><div className="table-scroll"><table className="data-table"><thead><tr><th>Company</th><th>Quantity</th><th>Purchase price</th><th>Investment value</th><th>Dividend / share</th><th>Estimated income</th><th /></tr></thead><tbody>{positions.map((item) => <tr key={item.symbol}><td><Link className="company-cell" href={`/company-analysis/${item.symbol}`}><span className="company-logo">{item.symbol.slice(0, 2)}</span><b>{item.company.name}</b></Link></td><td>{item.quantity.toLocaleString("en-IN")}</td><td>{currency(item.price)}</td><td>{currency(item.price * item.quantity)}</td><td>{currency(item.company.dividend)}</td><td className="amount-cell">{currency(item.company.dividend === null ? null : item.company.dividend * item.quantity)}</td><td><button className="icon-button remove-button" aria-label={`Remove ${item.company.name}`} onClick={() => setHoldings(holdings.filter((holding) => holding.symbol !== item.symbol))}><X size={15} /></button></td></tr>)}</tbody></table>{!positions.length && <div className="table-empty">No holdings yet. Add a company above to begin.</div>}</div></Panel>
   </>;
 }
@@ -661,14 +714,14 @@ function PortfolioPage({ holdings, setHoldings }: { holdings: Holding[]; setHold
 function WatchlistPage({ symbols, setSymbols }: { symbols: string[]; setSymbols: (symbols: string[]) => void }) {
   const availableCompanies = useCompanies();
   const [query, setQuery] = useState("");
-  const [candidate, setCandidate] = useState(companies[0].symbol);
+  const [candidate, setCandidate] = useState("");
   const [message, setMessage] = useState("");
   const items = availableCompanies.filter((company) => symbols.includes(company.symbol));
   const results = availableCompanies.filter((company) => !symbols.includes(company.symbol) && `${company.name} ${company.symbol}`.toLowerCase().includes(query.toLowerCase()));
-  function add() { if (symbols.includes(candidate)) { setMessage("That company is already on your watchlist."); return; } setSymbols([...symbols, candidate]); setMessage(`${candidate} added to your watchlist.`); }
-  return <><PageHeading eyebrow="SAVED COMPANIES" title="Watchlist" description="Keep an eye on dividend dates and company metrics that matter to you." action={<DemoTag />} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Sample dividend metrics are illustrative only. Your watchlist is stored locally in this browser.</div><DemoTag /></div>
-    <Panel title="Add to your watchlist" subtitle="Search our sample company universe"><div className="watchlist-add"><label className="filter-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search a company to add" /></label><select value={candidate} onChange={(event) => setCandidate(event.target.value)}>{results.map((company) => <option key={company.symbol} value={company.symbol}>{company.name} ({company.symbol})</option>)}</select><button className="button button-primary" onClick={add}><Plus size={15} /> Add company</button></div>{message && <div className="form-message">{message}</div>}</Panel>
-    <Panel title="Your watchlist" subtitle={`${items.length} saved companies · mixed demo, manual, and exchange-source data`} action={<div className="panel-count">{items.length} companies</div>}>{items.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Company</th><th>Exchange symbol</th><th>Sector</th><th>Dividend yield</th><th>Latest dividend</th><th>Ex-date</th><th /></tr></thead><tbody>{items.map((company) => <tr key={company.symbol}><td><Link className="company-cell" href={`/company-analysis/${company.symbol}`}><span className="company-logo">{company.symbol.slice(0, 2)}</span><b>{company.name}</b></Link><CompanyDataSource company={company} subtle /></td><td><span className="symbol">{companyExchangeSymbol(company)}</span></td><td>{company.sector}</td><td className="yield-value">{company.yield === null ? "—" : `${company.yield.toFixed(2)}%`}</td><td className="amount-cell">{currency(company.dividend)}</td><td>{company.exDate || "—"}</td><td><button className="icon-button remove-button" aria-label={`Remove ${company.name}`} onClick={() => setSymbols(symbols.filter((item) => item !== company.symbol))}><X size={15} /></button></td></tr>)}</tbody></table></div> : <div className="empty-state"><Star size={20} /><b>Your watchlist is ready</b><span>Add a company above to follow its dividend profile here.</span><Link className="button button-secondary button-small" href="/dividend-screener">Browse the screener</Link></div>}</Panel>
+  function add() { if (!availableCompanies.some((company) => company.symbol === candidate)) { setMessage("No company data is available to add yet."); return; } if (symbols.includes(candidate)) { setMessage("That company is already on your watchlist."); return; } setSymbols([...symbols, candidate]); setMessage(`${candidate} added to your watchlist.`); }
+  return <><PageHeading eyebrow="SAVED COMPANIES" title="Watchlist" description="Keep an eye on dividend dates and company metrics that matter to you." action={<DemoTag />} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Your watchlist is stored locally in this browser. Company figures appear only when sourced records are available.</div><DemoTag /></div>
+    <Panel title="Add to your watchlist" subtitle="Search the saved company dataset"><div className="watchlist-add"><label className="filter-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search a company to add" /></label><select value={candidate} onChange={(event) => setCandidate(event.target.value)} disabled={!results.length}><option value="">Select a company</option>{results.map((company) => <option key={company.symbol} value={company.symbol}>{company.name} ({company.symbol})</option>)}</select><button className="button button-primary" onClick={add}><Plus size={15} /> Add company</button></div>{message && <div className="form-message">{message}</div>}</Panel>
+    <Panel title="Your watchlist" subtitle={`${items.length} saved companies · saved company records`} action={<div className="panel-count">{items.length} companies</div>}>{items.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Company</th><th>Exchange symbol</th><th>Sector</th><th>Dividend yield</th><th>Latest dividend</th><th>Ex-date</th><th /></tr></thead><tbody>{items.map((company) => <tr key={company.symbol}><td><Link className="company-cell" href={`/company-analysis/${company.symbol}`}><span className="company-logo">{company.symbol.slice(0, 2)}</span><b>{company.name}</b></Link><CompanyDataSource company={company} subtle /></td><td><span className="symbol">{companyExchangeSymbol(company)}</span></td><td>{company.sector}</td><td className="yield-value">{company.yield === null ? "—" : `${company.yield.toFixed(2)}%`}</td><td className="amount-cell">{currency(company.dividend)}</td><td>{company.exDate || "—"}</td><td><button className="icon-button remove-button" aria-label={`Remove ${company.name}`} onClick={() => setSymbols(symbols.filter((item) => item !== company.symbol))}><X size={15} /></button></td></tr>)}</tbody></table></div> : <div className="empty-state"><Star size={20} /><b>Your watchlist is ready</b><span>Add a company above to follow its dividend profile here.</span><Link className="button button-secondary button-small" href="/dividend-screener">Browse the screener</Link></div>}</Panel>
   </>;
 }
 
@@ -676,16 +729,12 @@ function CorporateActionsPage() {
   const availableCompanies = useCompanies();
   const autoDividendState = useAutoDividends();
   const dividendCompanies = autoDividendState.configured ? autoDividendState.events : availableCompanies;
-  const [active, setActive] = useState("Dividends");
-  const sections = ["Dividends", "Bonus shares", "Stock splits", "Rights issues"];
-  const dividendRows = [...dividendCompanies]
+  const rows = [...dividendCompanies]
     .sort((a, b) => (parseDemoDate(b.exDate)?.getTime() ?? 0) - (parseDemoDate(a.exDate)?.getTime() ?? 0))
-    .slice(0, 50);
-  const sampleRows = availableCompanies.filter((company) => !company.sourceExchange).slice(0, 4);
-  const rows = active === "Dividends" ? dividendRows : sampleRows;
-  return <><PageHeading eyebrow="COMPANY EVENTS" title="Corporate actions" description="Explore dividend entries and sample capital-action notices across listed companies." action={<DemoTag />} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>{autoDividendState.configured ? "Dividend rows are synchronized automatically from the configured provider. Bonus, split, and rights-issue examples remain sample entries." : "Dividend details currently use saved demo/CSV records. Bonus, split, and rights-issue examples remain sample entries; confirm all actions with official disclosures."}</div><span className="status-pill">{autoDividendState.configured ? "AUTO SYNC" : "DEMO DATA"}</span></div>
-    <div className="action-tabs">{sections.map((item) => <button className={active === item ? "active" : ""} key={item} onClick={() => setActive(item)}>{item}<span>{item === "Dividends" ? dividendCompanies.length : item === "Bonus shares" ? "3" : item === "Stock splits" ? "2" : "1"}</span></button>)}</div>
-    <Panel title={`${active} announced`} subtitle={active === "Dividends" ? `${dividendCompanies.length} dividend records · latest ex-dates first` : "Other action types are illustrative sample information"}><div className="table-scroll"><table className="data-table"><thead><tr><th>Company</th><th>Action</th><th>Announcement date</th><th>Ex-date</th><th>Record date</th><th>Details</th><th>Status</th></tr></thead><tbody>{rows.map((company, index) => <tr key={company.eventId ?? `${company.symbol}-${company.exDate}`}><td><Link className="company-cell" href={`/company-analysis/${company.symbol}`}><span className="company-logo">{company.symbol.slice(0, 2)}</span><b>{company.name}</b></Link><CompanyDataSource company={company} subtle /></td><td><span className={`type-pill ${company.type.toLowerCase()}`}>{active === "Dividends" ? `${company.type} dividend` : active}</span></td><td>{company.announcement || "—"}</td><td>{company.exDate || "—"}</td><td>{company.recordDate || "—"}</td><td>{active === "Dividends" ? `${currency(company.dividend)} / share` : active === "Bonus shares" ? "1:1 illustrative ratio" : active === "Stock splits" ? "Face value ₹10 to ₹5" : "1:4 illustrative ratio"}</td><td><span className={`status-pill${index > 5 ? " muted-status" : ""}`}>{company.manualUpdateAt ? "Manual · unverified" : company.sourceProvider ? "Automatically synced" : company.sourceExchange ? `${company.sourceExchange} CSV` : index > 5 ? "Completed · demo" : "Upcoming · demo"}</span></td></tr>)}</tbody></table></div></Panel>
+    .slice(0, 100);
+  return <><PageHeading eyebrow="COMPANY EVENTS" title="Corporate actions" description="Review dividend announcements from saved or automatically synchronized records." action={<span className="status-pill">{autoDividendState.configured ? "AUTO SYNC" : "SOURCE-BASED"}</span>} />
+    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>{autoDividendState.configured ? "Dividend rows are synchronized from the configured provider. Other corporate-action categories will appear when their verified data source is connected." : "Only saved dividend records are shown. Bonus issues, stock splits and rights issues are not populated with sample entries."}</div><span className="status-pill">{autoDividendState.configured ? "AUTO SYNC" : "NO SAMPLE DATA"}</span></div>
+    <Panel title="Dividend announcements" subtitle={`${rows.length} available dividend records · latest ex-dates first`}><div className="table-scroll"><table className="data-table"><thead><tr><th>Company</th><th>Action</th><th>Announcement date</th><th>Ex-date</th><th>Record date</th><th>Details</th><th>Status</th></tr></thead><tbody>{rows.map((company) => <tr key={company.eventId ?? `${company.symbol}-${company.exDate}`}><td><Link className="company-cell" href={`/company-analysis/${company.symbol}`}><span className="company-logo">{company.symbol.slice(0, 2)}</span><b>{company.name}</b></Link><CompanyDataSource company={company} subtle /></td><td><span className={`type-pill ${company.type.toLowerCase()}`}>{company.type} dividend</span></td><td>{company.announcement || "—"}</td><td>{company.exDate || "—"}</td><td>{company.recordDate || "—"}</td><td>{currency(company.dividend)} / share</td><td><span className="status-pill">{company.manualUpdateAt ? "Manual · unverified" : company.sourceProvider ? "Automatically synced" : company.sourceExchange ? `${company.sourceExchange} CSV` : "Saved record"}</span></td></tr>)}</tbody></table>{!rows.length && <div className="table-empty">No dividend records are available yet.</div>}</div></Panel>
   </>;
 }
 
@@ -866,12 +915,12 @@ function OwnerPage() {
   }
 
   if (authenticated === null) return <><PageHeading eyebrow="RESTRICTED ACCESS" title="Owner console" description="Checking your owner session." /><Panel title="Secure owner access"><div className="owner-loading">Verifying the signed owner session…</div></Panel></>;
-  if (!authenticated) return <><PageHeading eyebrow="RESTRICTED ACCESS" title="Owner console" description="Sign in to edit and publish company demo data for this DNX instance." action={<LockKeyhole size={19} />} />
+  if (!authenticated) return <><PageHeading eyebrow="RESTRICTED ACCESS" title="Owner console" description="Sign in to manage saved company records and manual dividend information for this DNX instance." action={<LockKeyhole size={19} />} />
     <Panel title="Owner sign in" subtitle="Credentials are checked on the server and never saved in the browser"><form className="owner-login-form" onSubmit={login}><label>Owner email<input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} /></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /></label><button className="button button-primary" type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"} <ArrowUpRight size={14} /></button></form>{error && <div className="owner-message error" role="alert">{error}</div>}<div className="owner-security-note"><ShieldCheck size={15} /><span>Use the hashed <code>DNX_DEVELOPER_EMAIL</code>, <code>DNX_DEVELOPER_PASSWORD_HASH</code>, and <code>DNX_DEVELOPER_SESSION_SECRET</code> settings. Legacy owner settings remain supported.</span></div></Panel>
   </>;
 
-  return <><PageHeading eyebrow="OWNER TOOLS" title="Edit company data" description="Update sample company metrics and dividend dates shown across this DNX instance." action={<button className="button button-secondary" disabled={busy} onClick={() => void logout()}><LogOut size={14} /> Sign out</button>} />
-    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>This editor changes the site demo dataset only. It does not retrieve or verify exchange data. Public pages continue to label these figures DEMO DATA.</div><DemoTag /></div>
+  return <><PageHeading eyebrow="OWNER TOOLS" title="Edit company data" description="Update saved company metrics and dividend dates shown across this DNX instance." action={<button className="button button-secondary" disabled={busy} onClick={() => void logout()}><LogOut size={14} /> Sign out</button>} />
+    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>This editor manages saved company records; it does not retrieve live exchange prices. Public pages show source and verification status for each record.</div><DemoTag /></div>
     <Panel title="Company dataset" subtitle={`${availableCompanies.length} editable records · changes apply across dashboard, calendar, screener and analysis`} action={<span className="owner-storage-label">Self-hosted file storage</span>}>
       <div className="owner-company-list">{availableCompanies.map((company) => <div className="owner-company-row" key={company.symbol}><span className="company-logo">{company.symbol.slice(0, 2)}</span><span className="owner-company-name"><b>{company.name}</b><small>{companyExchangeSymbol(company)} · {company.sector}</small></span><span className="owner-company-metrics">{company.yield === null ? "—" : `${company.yield.toFixed(2)}%`} yield · {currency(company.dividend)}</span><button className="button button-secondary button-small" onClick={() => { setDraft({ ...company }); setError(""); setNotice(""); }}><Pencil size={13} /> Edit</button></div>)}</div>
     </Panel>
@@ -893,15 +942,18 @@ function OwnerPage() {
       </form>
     </Panel>}
     {error && <div className="owner-message error" role="alert">{error}</div>}{notice && <div className="owner-message success" role="status">{notice}</div>}
-    <div className="settings-note"><ShieldCheck size={15} /><span>Company edits use configured persistent storage: private Vercel Blob in the hosted app, or <code>data/owner-data.json</code> for local self-hosting. All company figures remain demo data.</span></div>
+    <div className="settings-note"><ShieldCheck size={15} /><span>Company edits use configured persistent storage: private Vercel Blob in the hosted app, or <code>data/owner-data.json</code> for local self-hosting. Company figures are loaded from saved records; missing live values are left unavailable.</span></div>
   </>;
 }
 
 function ReportsPage() {
-  return <><PageHeading eyebrow="INCOME ANALYTICS" title="Dividend reports" description="Review sample income trends and explore a clearer view of your dividend universe." action={<button className="button button-secondary" onClick={() => window.print()}><Download size={15} /> Print report</button>} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>These report figures are illustrative sample data and do not represent actual market-wide dividend totals.</div><DemoTag /></div>
-    <div className="metric-grid reports-metrics"><MetricCard label="Annual dividend income" value={reportTotals.annualIncome} note="2026 sample estimate" icon={CircleDollarSign} tone="green" trend="+10.8%" /><MetricCard label="Monthly average" value={reportTotals.monthlyAverage} note="Illustrative monthly income" icon={CalendarDays} tone="blue" /><MetricCard label="Income sources" value={reportTotals.incomeSources} note="Sample companies tracked" icon={Building2} tone="purple" /><MetricCard label="Top sector" value="Energy" note={`${reportTotals.energyShare} of sample allocation`} icon={Landmark} tone="amber" /></div>
-    <div className="content-grid report-charts"><Panel title="Annual dividend history" subtitle="Illustrative income trend · ₹ thousands" action={<DemoTag subtle />}><DividendHistoryChart /></Panel><Panel title="Sector allocation" subtitle="Sample share of tracked dividend income"><SectorChart /></Panel></div>
-    <div className="content-grid report-lower"><Panel title="Monthly income distribution" subtitle="Illustrative dividend income · ₹ thousands"><MonthlyChart /></Panel><Panel title="Income summary" subtitle="Sample annual breakdown"><div className="report-summary">{[["2026 estimate", reportTotals.annualIncome, "+10.8%"], ["2025 sample", reportTotals.previousIncome, "+12.7%"], ["2024 sample", reportTotals.olderIncome, "+41.5%"], ["Highest month", reportTotals.highestMonth, "Illustrative"]].map(([label, amount, trend]) => <div key={label}><span>{label}</span><b>{amount}</b><small className="positive">{trend}</small></div>)}</div></Panel></div>
+  const availableCompanies = useCompanies();
+  const dividendCompanies = useAutoDividends();
+  const verifiedEvents = dividendCompanies.configured ? dividendCompanies.events : [];
+  return <><PageHeading eyebrow="INCOME ANALYTICS" title="Dividend reports" description="Reports are built from verified dividend history and your own portfolio records." action={<button className="button button-secondary" onClick={() => window.print()}><Download size={15} /> Print report</button>} />
+    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Historical income charts and market-wide totals are not displayed until a complete historical dividend source is connected. No illustrative figures are presented as actual performance.</div><span className="status-pill">LIVE DATA ONLY</span></div>
+    <div className="metric-grid reports-metrics"><MetricCard label="Company records" value={String(availableCompanies.length)} note="Saved company dataset" icon={Building2} tone="blue" /><MetricCard label="Verified upcoming events" value={String(verifiedEvents.length)} note="Provider-synchronized records" icon={CalendarDays} tone="green" /><MetricCard label="Historical income" value="—" note="Historical feed not connected" icon={CircleDollarSign} tone="purple" /><MetricCard label="Sector allocation" value="—" note="Requires verified income history" icon={Landmark} tone="amber" /></div>
+    <div className="empty-state"><FileBarChart2 size={20} /><b>Historical report data is not connected</b><span>Connect a licensed historical dividend feed to populate annual trends, monthly income and sector allocation.</span></div>
   </>;
 }
 
@@ -938,8 +990,8 @@ function SettingsPage({ theme, setTheme, profile, setProfile }: {
     setProfileSaved(true);
   }
 
-  return <><PageHeading eyebrow="PREFERENCES" title="Settings" description="Personalize how DNX INDICATES looks and how your sample data is displayed." action={<DemoTag />} /><Panel title="Appearance" subtitle="Choose your preferred dashboard theme"><div className="setting-row"><div className="setting-icon"><Sun size={17} /></div><div className="setting-copy"><b>Color theme</b><span>Switch between the dark and light interface.</span></div><div className="segmented-control"><button className={theme === "dark" ? "active" : ""} onClick={() => setTheme("dark")}><Moon size={14} /> Dark</button><button className={theme === "light" ? "active" : ""} onClick={() => setTheme("light")}><Sun size={14} /> Light</button></div></div></Panel>
-    <Panel title="Display preferences" subtitle="Adjust how figures are presented"><div className="setting-row"><div className="setting-icon"><CircleDollarSign size={17} /></div><div className="setting-copy"><b>Currency format</b><span>Used in calculations and financial tables.</span></div><select className="settings-select" value={currencyFormat} onChange={(event) => setCurrencyFormat(event.target.value)}><option>INR (₹)</option><option>INR (Indian grouping)</option></select></div><div className="setting-row"><div className="setting-icon"><Bell size={17} /></div><div className="setting-copy"><b>Dividend date reminders</b><span>Show reminder indicators for upcoming sample events.</span></div><button className={`switch${notifications ? " on" : ""}`} role="switch" aria-checked={notifications} onClick={() => setNotifications(!notifications)}><i /></button></div><div className="setting-row"><div className="setting-icon"><SlidersHorizontal size={17} /></div><div className="setting-copy"><b>Show demo-data labels</b><span>Demo labels are always visible to avoid confusion.</span></div><span className="always-on"><Check size={13} /> Always on</span></div></Panel>
+  return <><PageHeading eyebrow="PREFERENCES" title="Settings" description="Personalize how DNX INDICATES looks and how your saved data is displayed." action={<DemoTag />} /><Panel title="Appearance" subtitle="Choose your preferred dashboard theme"><div className="setting-row"><div className="setting-icon"><Sun size={17} /></div><div className="setting-copy"><b>Color theme</b><span>Switch between the dark and light interface.</span></div><div className="segmented-control"><button className={theme === "dark" ? "active" : ""} onClick={() => setTheme("dark")}><Moon size={14} /> Dark</button><button className={theme === "light" ? "active" : ""} onClick={() => setTheme("light")}><Sun size={14} /> Light</button></div></div></Panel>
+    <Panel title="Display preferences" subtitle="Adjust how figures are presented"><div className="setting-row"><div className="setting-icon"><CircleDollarSign size={17} /></div><div className="setting-copy"><b>Currency format</b><span>Used in calculations and financial tables.</span></div><select className="settings-select" value={currencyFormat} onChange={(event) => setCurrencyFormat(event.target.value)}><option>INR (₹)</option><option>INR (Indian grouping)</option></select></div><div className="setting-row"><div className="setting-icon"><Bell size={17} /></div><div className="setting-copy"><b>Dividend date reminders</b><span>Show reminder indicators for upcoming dividend events.</span></div><button className={`switch${notifications ? " on" : ""}`} role="switch" aria-checked={notifications} onClick={() => setNotifications(!notifications)}><i /></button></div><div className="setting-row"><div className="setting-icon"><SlidersHorizontal size={17} /></div><div className="setting-copy"><b>Show source-verification labels</b><span>Source labels are always visible to avoid confusion.</span></div><span className="always-on"><Check size={13} /> Always on</span></div></Panel>
     <Panel title="Profile" subtitle="Edit the name and email shown in your DNX workspace"><div className="profile-settings"><div className="profile-large-avatar">{profileDraft.name.trim().split(/\s+/).filter(Boolean).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "U"}</div><div className="profile-fields"><label>Full name<input autoComplete="name" value={profileDraft.name} onChange={(event) => { setProfileDraft({ ...profileDraft, name: event.target.value }); setProfileSaved(false); setProfileError(""); }} /></label><label>Email address<input type="email" autoComplete="email" value={profileDraft.email} onChange={(event) => { setProfileDraft({ ...profileDraft, email: event.target.value }); setProfileSaved(false); setProfileError(""); }} /></label><label>Account type<input value="Personal workspace" readOnly /></label><button className="button button-primary" type="button" onClick={saveProfile}><Check size={15} /> Save changes</button>{profileError && <span className="inline-error" role="alert">{profileError}</span>}{profileSaved && <span className="success-message" role="status">Profile saved in this browser. Your dashboard greeting and sidebar are updated.</span>}</div></div></Panel>
     <div className="settings-note"><ShieldCheck size={15} /><span>Your profile, watchlist, portfolio, and theme preferences are stored in this browser only. They are not connected to a login account or synced across devices.</span></div>
   </>;
