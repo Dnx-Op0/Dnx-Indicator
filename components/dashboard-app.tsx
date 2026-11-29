@@ -506,7 +506,7 @@ function MiniCalendar() {
       .then((result) => { if (!cancelled) setMonthAutoEvents(result.events); })
       .catch((error) => console.error("Could not load monthly dividend events.", error));
     return () => { cancelled = true; };
-  }, [autoDividendState.configured, viewKey, viewDate]);
+  }, [autoDividendState.configured, viewKey]);
   const calendarCompanies = autoDividendState.configured ? (monthAutoEvents ?? []) : availableCompanies;
   const eventDays = new Set(calendarCompanies.flatMap((company) => {
     const date = parseDemoDate(company.exDate);
@@ -536,7 +536,7 @@ function CalendarPage() {
       .then((result) => { if (!cancelled) setMonthAutoEvents(result.events); })
       .catch((error) => console.error("Could not load monthly dividend events.", error));
     return () => { cancelled = true; };
-  }, [autoDividendState.configured, viewKey, viewDate]);
+  }, [autoDividendState.configured, viewKey]);
   const calendarCompanies = autoDividendState.configured ? (monthAutoEvents ?? []) : availableCompanies;
   const year = viewDate?.getFullYear() ?? 0;
   const month = viewDate?.getMonth() ?? 0;
