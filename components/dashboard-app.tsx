@@ -494,7 +494,20 @@ function MiniCalendar() {
   const firstDay = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const availableCompanies = useCompanies();
-  const calendarCompanies = autoDividendState.configured ? autoDividendState.events : availableCompanies;
+  const [monthAutoEvents, setMonthAutoEvents] = useState<DividendCompany[] | null>(null);
+  useEffect(() => {
+    if (!autoDividendState.configured || !viewDate) return;
+    let cancelled = false;
+    fetch(`/api/dividends/upcoming?month=${encodeURIComponent(viewKey)}`, { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Monthly dividend request failed (${response.status}).`);
+        return response.json() as Promise<AutoDividendState>;
+      })
+      .then((result) => { if (!cancelled) setMonthAutoEvents(result.events); })
+      .catch((error) => console.error("Could not load monthly dividend events.", error));
+    return () => { cancelled = true; };
+  }, [autoDividendState.configured, viewKey, viewDate]);
+  const calendarCompanies = autoDividendState.configured ? (monthAutoEvents ?? []) : availableCompanies;
   const eventDays = new Set(calendarCompanies.flatMap((company) => {
     const date = parseDemoDate(company.exDate);
     return date && monthKey(date) === viewKey ? [date.getDate()] : [];
@@ -508,10 +521,23 @@ function CalendarPage() {
   const todayKey = useTodayKey();
   const availableCompanies = useCompanies();
   const autoDividendState = useAutoDividends();
-  const calendarCompanies = autoDividendState.configured ? autoDividendState.events : availableCompanies;
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const viewKey = selectedMonth ?? todayKey.slice(0, 7);
   const viewDate = monthDate(viewKey);
+  const [monthAutoEvents, setMonthAutoEvents] = useState<DividendCompany[] | null>(null);
+  useEffect(() => {
+    if (!autoDividendState.configured || !viewDate) return;
+    let cancelled = false;
+    fetch(`/api/dividends/upcoming?month=${encodeURIComponent(viewKey)}`, { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Monthly dividend request failed (${response.status}).`);
+        return response.json() as Promise<AutoDividendState>;
+      })
+      .then((result) => { if (!cancelled) setMonthAutoEvents(result.events); })
+      .catch((error) => console.error("Could not load monthly dividend events.", error));
+    return () => { cancelled = true; };
+  }, [autoDividendState.configured, viewKey, viewDate]);
+  const calendarCompanies = autoDividendState.configured ? (monthAutoEvents ?? []) : availableCompanies;
   const year = viewDate?.getFullYear() ?? 0;
   const month = viewDate?.getMonth() ?? 0;
   const firstDay = new Date(year, month, 1).getDay();
