@@ -17,14 +17,13 @@ import {
 } from "recharts";
 import {
   companies, dividendHistory, monthlyDistribution,
-  reportTotals,
   sectorDistribution, type DividendCompany, type MarketIndex,
 } from "@/data/demo";
 
 type Theme = "dark" | "light";
 type Holding = { symbol: string; quantity: number; price: number };
 type Profile = { name: string; email: string };
-const defaultProfile: Profile = { name: "Aditya Sharma", email: "aditya@example.com" };
+const defaultProfile: Profile = { name: "", email: "" };
 const CompaniesContext = createContext<{ companies: DividendCompany[]; setCompanies: (companies: DividendCompany[]) => void }>({
   companies,
   setCompanies: () => undefined,
@@ -238,7 +237,7 @@ function DashboardApp({ section, selectedSymbol }: { section: string; selectedSy
   const [search, setSearch] = useState("");
   const [watchlist, setWatchlist] = useLocalValue<string[]>("dnx-watchlist", []);
   const [holdings, setHoldings] = useLocalValue<Holding[]>("dnx-holdings", []);
-  const [profile, setProfile] = useLocalValue<Profile>("dnx-profile", { name: "", email: "" });
+  const [profile, setProfile] = useLocalValue<Profile>("dnx-profile", defaultProfile);
 
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => {
