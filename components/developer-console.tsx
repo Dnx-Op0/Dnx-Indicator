@@ -5,10 +5,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight, Bell, Building2, CalendarDays, Check, CircleAlert, Clock3, Database,
-  Download, LayoutDashboard, LogOut, Pencil, RefreshCw, Search, ShieldCheck, Sparkles, X, Zap,
+  LayoutDashboard, LogOut, Pencil, RefreshCw, Search, ShieldCheck, Sparkles, X, Zap,
 } from "lucide-react";
 import type { DividendCompany } from "@/data/demo";
-import { parseOfficialDividendCsv, type Exchange, type OfficialDividendImport } from "@/lib/official-dividend-import";
 
 type DeveloperView = "overview" | "companies" | "dividends";
 
@@ -45,7 +44,7 @@ type SyncStatus = {
 };
 
 type CompanyStorageStatus = {
-  mode: "vercel-blob" | "local-file" | "demo-read-only";
+  mode: "mongodb" | "local-file" | "demo-read-only";
   persistent: boolean;
   editable: boolean;
 };
@@ -99,10 +98,6 @@ export default function DeveloperConsole({ view }: { view: DeveloperView }) {
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncError, setSyncError] = useState("");
   const [syncNotice, setSyncNotice] = useState("");
-  const [importExchange, setImportExchange] = useState<Exchange>("NSE");
-  const [importPreview, setImportPreview] = useState<OfficialDividendImport | null>(null);
-  const [importFileName, setImportFileName] = useState("");
-  const [importBusy, setImportBusy] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = "dark";
@@ -238,74 +233,6 @@ export default function DeveloperConsole({ view }: { view: DeveloperView }) {
     }
   }
 
-    async function previewOfficialImport(event: React.ChangeEvent<HTMLInputElement>) {
-      const file = event.target.files?.[0];
-      setImportPreview(null);
-      setImportFileName("");
-      setError("");
-      setNotice("");
-      if (!file) return;
-      if (file.size > 5 * 1024 * 1024) {
-        setError("CSV files must be 5 MB or smaller.");
-        event.target.value = "";
-        return;
-      }
-
-      setImportBusy(true);
-      try {
-        const parsed = parseOfficialDividendCsv(await file.text(), importExchange);
-        setImportPreview(parsed);
-        setImportFileName(file.name);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "Could not read the selected exchange CSV.");
-        event.target.value = "";
-      } finally {
-        event.target.value = "";
-        setImportBusy(false);
-      }
-    }
-
-    async function publishOfficialImport() {
-      if (!importPreview) return;
-      setBusy(true);
-      setError("");
-      setNotice("");
-      const merged = new Map(companies.map((company) => [company.symbol, company]));
-      let added = 0;
-      let updated = 0;
-      let preservedManual = 0;
-
-      for (const importedCompany of importPreview.companies) {
-        const current = merged.get(importedCompany.symbol);
-        if (current?.manualUpdateAt && current.sourceExchange === importedCompany.sourceExchange) {
-          preservedManual += 1;
-          continue;
-        }
-        if (current) updated += 1;
-        else added += 1;
-        merged.set(importedCompany.symbol, importedCompany);
-      }
-
-      try {
-        const response = await fetch("/api/owner/data", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companies: [...merged.values()] }),
-        });
-        const result = await response.json() as { companies?: DividendCompany[]; storage?: CompanyStorageStatus; error?: string };
-        if (!response.ok || !result.companies) throw new Error(result.error ?? "Exchange records could not be saved.");
-        setCompanies(result.companies);
-        if (result.storage) setStorage(result.storage);
-        setImportPreview(null);
-        setImportFileName("");
-        setNotice(`Published ${added} new and updated ${updated} ${importExchange} records.${preservedManual ? ` Kept ${preservedManual} manually edited records unchanged.` : ""}`);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "Exchange records could not be saved.");
-      } finally {
-        setBusy(false);
-      }
-    }
-
   async function signOut() {
     setBusy(true);
     setError("");
@@ -326,7 +253,7 @@ export default function DeveloperConsole({ view }: { view: DeveloperView }) {
   const onDividends = view === "dividends";
   const title = onOverview ? "Developer overview" : onCompanies ? "Manage companies" : "Dividend updates";
   const matchingCompanies = companies.filter((company) =>
-    `${company.name} ${company.symbol} ${company.exchangeSymbol ?? ""}`.toLowerCase().includes(companySearch.trim().toLowerCase()),
+    `${company.name} ${company.symbol}`.toLowerCase().includes(companySearch.trim().toLowerCase()),
   );
   const visibleMatchingCompanies = matchingCompanies.slice(0, 100);
   const manualDividendCount = companies.filter((company) => company.manualUpdateAt).length;
@@ -354,7 +281,7 @@ export default function DeveloperConsole({ view }: { view: DeveloperView }) {
 
         {onOverview ? <>
           <div className="developer-metric-grid">
-            <DeveloperMetric icon={Building2} label="Companies in demo dataset" value={loading ? "…" : String(companies.length)} note="Editable sample records" />
+            <DeveloperMetric icon={Building2} label="Companies in dataset" value={loading ? "…" : String(companies.length)} note="Editable sample records" />
             <DeveloperMetric icon={Database} label="Sync database" value={syncLoading ? "…" : syncStatus?.databaseConfigured ? "Connected" : "Not configured"} note="PostgreSQL connection required" />
             <DeveloperMetric icon={Zap} label="Authorized source" value={syncLoading ? "…" : syncStatus?.sourceConfigured ? "Connected" : "Not configured"} note="No financial source is queried" />
           </div>
@@ -381,10 +308,10 @@ export default function DeveloperConsole({ view }: { view: DeveloperView }) {
           </div>
           <div className="developer-disclaimer"><ShieldCheck size={16} /><span>Market prices and bundled company values remain DEMO DATA. Any manual dividend edits are marked and are not independently verified.</span></div>
         </> : onCompanies ? <>
-          <section className="developer-panel"><div className="developer-panel-heading"><div><span className="eyebrow">CENTRAL DEMO DATASET</span><h2>Company records</h2><p>{loading ? "Loading saved company records…" : `${companies.length} records · edits publish across public company views`}</p></div><span className="developer-storage-pill"><Database size={13} />{storage?.mode === "vercel-blob" ? "Private cloud storage" : storage?.mode === "local-file" ? "Local file storage" : storage?.mode === "demo-read-only" ? "Read-only demo" : "Checking storage…"}</span></div>
+          <section className="developer-panel"><div className="developer-panel-heading"><div><span className="eyebrow">CENTRAL DEMO DATASET</span><h2>Company records</h2><p>{loading ? "Loading saved company records…" : `${companies.length} records · edits publish across public company views`}</p></div><span className="developer-storage-pill"><Database size={13} />{storage?.mode === "mongodb" ? "MongoDB Atlas" : storage?.mode === "local-file" ? "Local file storage" : storage?.mode === "demo-read-only" ? "Read-only demo" : "Checking storage…"}</span></div>
             {storage?.mode === "demo-read-only" && <div className="developer-storage-notice" role="note"><CircleAlert size={15} /><span>Cloud editing is unavailable because persistent storage is not configured. The public site is showing the bundled demo dataset; edits are disabled to prevent lost changes.</span></div>}
             <div className="developer-list-toolbar">
-              <label className="developer-search"><Search size={14} /><input type="search" aria-label="Search company records" placeholder="Search company or exchange symbol" value={companySearch} onChange={(event) => setCompanySearch(event.target.value)} /></label>
+              <label className="developer-search"><Search size={14} /><input type="search" aria-label="Search company records" placeholder="Search company or symbol" value={companySearch} onChange={(event) => setCompanySearch(event.target.value)} /></label>
               <span className="developer-list-count">{loading ? "Loading records…" : `${matchingCompanies.length} matching listings`}</span>
             </div>
             {loading ? <div className="developer-empty">Loading company data…</div> : matchingCompanies.length ? <><div className="developer-company-list">{visibleMatchingCompanies.map((company) => <div className="developer-company-row" key={company.symbol}><span className="company-logo">{(company.exchangeSymbol ?? company.symbol).slice(0, 2)}</span><span className="developer-company-copy"><b>{company.name}</b><small>{company.sourceExchange ? `${company.sourceExchange} ${company.exchangeSymbol}` : company.symbol} · {company.sector}</small></span><span className="developer-company-value">{company.yield === null ? "Yield unavailable" : `${company.yield.toFixed(2)}% yield`} · {company.dividend === null ? "Amount unavailable" : `₹${company.dividend.toFixed(2)}`}</span><button className="button button-secondary button-small" disabled={!storage?.editable} onClick={() => { setDraft({ ...company }); setError(""); setNotice(""); }}><Pencil size={13} /> Edit</button></div>)}</div>{matchingCompanies.length > visibleMatchingCompanies.length && <div className="developer-empty">Showing the first 100 matches. Search by company or exchange symbol to narrow the list.</div>}</> : <div className="developer-empty">No companies match the search.</div>}
@@ -392,7 +319,7 @@ export default function DeveloperConsole({ view }: { view: DeveloperView }) {
           {draft && storage?.editable && <section className="developer-panel"><div className="developer-panel-heading"><div><span className="eyebrow">EDIT SAMPLE RECORD</span><h2>{draft.name}</h2><p>{draft.symbol} · changes stay labelled demo information</p></div><button className="developer-icon-button" aria-label="Close editor" onClick={() => setDraft(null)}><X size={15} /></button></div>
             <form className="developer-edit-form" onSubmit={saveCompany}>
               <label>Company name<input required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
-              <label>NSE symbol<input value={draft.symbol} readOnly /></label>
+              <label>Company symbol<input value={draft.symbol} readOnly /></label>
               <label>Sector<input required value={draft.sector} onChange={(event) => setDraft({ ...draft, sector: event.target.value })} /></label>
               <label>Market cap (₹ Cr)<input type="number" min="0" step="any" required={!draft.sourceExchange} value={draft.marketCap ?? ""} onChange={(event) => setDraft({ ...draft, marketCap: event.target.value === "" ? null : Number(event.target.value) })} /></label>
               <div className="developer-edit-actions"><button className="button button-secondary" type="button" onClick={() => setDraft(null)}>Cancel</button><button className="button button-primary" type="submit" disabled={busy || !storage?.editable}>{busy ? "Saving…" : "Save and publish"} <Check size={14} /></button></div>
@@ -403,27 +330,11 @@ export default function DeveloperConsole({ view }: { view: DeveloperView }) {
           <section className="developer-panel">
             <div className="developer-panel-heading"><div><span className="eyebrow">DIVIDEND DATASET</span><h2>Calendar &amp; dividend records</h2><p>{loading ? "Loading dividend records…" : `${companies.length} records · edits publish to the public dividend calendar`}</p></div><button className="button button-primary button-small" type="button" disabled={!storage?.editable || busy || loading} onClick={() => { setIsNewCalendarEntry(true); setDividendDraft({ name: "", symbol: "", sector: "Other", marketCap: null, yield: null, dividend: null, type: "Interim", announcement: "", exDate: "", recordDate: "", paymentDate: "", payout: null }); setError(""); setNotice(""); }}><CalendarDays size={13} /> Add calendar entry</button><span className="developer-storage-pill"><Database size={13} />{storage?.mode === "vercel-blob" ? "Private cloud storage" : storage?.mode === "local-file" ? "Local file storage" : storage?.mode === "demo-read-only" ? "Read-only demo" : "Checking storage…"}</span></div>
             {storage?.mode === "demo-read-only" && <div className="developer-storage-notice" role="note"><CircleAlert size={15} /><span>Persistent storage is not configured. Dividend editing is disabled to prevent lost changes.</span></div>}
-            <div className="developer-sync-notice"><ShieldCheck size={15} /><span>Official CSV imports preserve unknown metrics as unavailable. Imported announcements are attributed to NSE/BSE; no undocumented feed is queried.</span></div>
+            <div className="developer-sync-notice"><ShieldCheck size={15} /><span>Company records are stored centrally in MongoDB when configured. Dividend events can still be entered and published manually.</span></div>
             <div className="developer-list-toolbar">
-              <label className="developer-search"><Search size={14} /><input type="search" aria-label="Search companies by name or exchange symbol" placeholder="Search company or exchange symbol" value={companySearch} onChange={(event) => setCompanySearch(event.target.value)} /></label>
+              <label className="developer-search"><Search size={14} /><input type="search" aria-label="Search companies by name or symbol" placeholder="Search company or exchange symbol" value={companySearch} onChange={(event) => setCompanySearch(event.target.value)} /></label>
               <span className="developer-list-count">{loading ? "Loading records…" : `${matchingCompanies.length} of ${companies.length} listings · ${manualDividendCount} manually updated`}</span>
             </div>
-            <section className="developer-panel">
-              <div className="developer-panel-heading"><div><span className="eyebrow">OFFICIAL EXCHANGE CSV</span><h2>Import dividend-paying listings</h2><p>Download the equity corporate-actions CSV from <a href="https://www.nseindia.com/companies-listing/corporate-filings-actions" target="_blank" rel="noopener noreferrer">NSE</a> or <a href="https://www.bseindia.com/corporates/corporates_act?expandable=0" target="_blank" rel="noopener noreferrer">BSE</a>, then preview and merge it here. Choose equity listings; dual-listed issuers remain separate exchange listings.</p></div><Download size={19} /></div>
-              <div className="developer-edit-form">
-                <label>Exchange<select value={importExchange} onChange={(event) => { setImportExchange(event.target.value as Exchange); setImportPreview(null); setImportFileName(""); }}><option value="NSE">NSE</option><option value="BSE">BSE</option></select></label>
-                <label>Official corporate-actions CSV<input type="file" accept=".csv,text/csv" onChange={(event) => void previewOfficialImport(event)} disabled={importBusy || busy} /></label>
-              </div>
-              <div className="developer-sync-notice"><ShieldCheck size={15} /><span>The importer keeps the nearest upcoming dividend event per exchange symbol (or the latest past event if no upcoming event exists), within a 12-month past / 12-month future window. Yield, market cap, payout ratio, and missing dates stay unavailable. Records are saved to the shared dataset and become visible on public pages. Confirm exchange data-reuse rights before publishing beyond your permitted use.</span></div>
-              {importBusy && <div className="developer-empty">Reading and validating CSV…</div>}
-              {importPreview && <div className="developer-import-preview">
-                <b>{importFileName}</b>
-                <span>{importPreview.companies.length} unique {importExchange} listings ready · {importPreview.duplicateRows} repeated symbols collapsed · {importPreview.skippedRows} other rows skipped.</span>
-                <ul>{importPreview.companies.slice(0, 5).map((company) => <li key={company.symbol}>{company.name} · {company.exchangeSymbol} · {company.exDate} · {company.dividend === null ? "Amount unavailable" : `₹${company.dividend.toFixed(2)} / share`}</li>)}</ul>
-                {importPreview.companies.length > 5 && <small>Showing 5 of {importPreview.companies.length} preview records.</small>}
-                <div className="developer-edit-actions"><button className="button button-secondary" type="button" onClick={() => { setImportPreview(null); setImportFileName(""); }}>Cancel</button><button className="button button-primary" type="button" disabled={!storage?.editable || busy} onClick={() => void publishOfficialImport()}>{busy ? "Publishing…" : "Import and publish"} <Check size={14} /></button></div>
-              </div>}
-            </section>
             {dividendDraft && storage?.editable && <section className="developer-inline-editor">
               <div className="developer-panel-heading"><div><span className="eyebrow">{isNewCalendarEntry ? "NEW MANUAL CALENDAR ENTRY" : "MANUAL DIVIDEND UPDATE"}</span><h2>{isNewCalendarEntry ? "Add dividend event" : dividendDraft.name}</h2><p>{isNewCalendarEntry ? "Create a calendar entry that will appear on the public calendar after saving." : `${dividendDraft.symbol} · edit the dividend details and dates`}</p></div><button className="developer-icon-button" aria-label="Close dividend editor" onClick={() => { setDividendDraft(null); setIsNewCalendarEntry(false); }}><X size={15} /></button></div>
               <form className="developer-edit-form" onSubmit={saveDividendUpdate}>
