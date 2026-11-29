@@ -16,7 +16,7 @@ import {
   Pie, PieChart as RechartsPieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  companies, dividendHistory, marketIndices, monthlyDistribution,
+  companies, dividendHistory, monthlyDistribution,
   reportTotals,
   sectorDistribution, type DividendCompany, type MarketIndex,
 } from "@/data/demo";
@@ -346,7 +346,7 @@ function DashboardApp({ section, selectedSymbol }: { section: string; selectedSy
         {companyLoadError && <div className="inline-error" role="status">{companyLoadError}</div>}
         <Routes section={section} selectedSymbol={selectedSymbol} theme={theme} setTheme={setTheme}
           watchlist={watchlist} setWatchlist={setWatchlist} holdings={holdings} setHoldings={setHoldings}
-          profile={profile} setProfile={setProfile} />
+          profile={profile} setProfile={setProfile} marketIndices={liveMarketIndices} marketFeedConfigured={marketFeedConfigured} />
         <footer className="page-footer"><span>© 2026 DNX INDICATES</span><span id="disclaimer"><ShieldCheck size={13} /> Demo information for illustration only</span><a href="#disclaimer">Data disclaimer</a></footer>
       </div>
     </main>
@@ -358,9 +358,10 @@ function Routes(props: {
   watchlist: string[]; setWatchlist: (symbols: string[]) => void;
   holdings: Holding[]; setHoldings: (items: Holding[]) => void;
   profile: Profile; setProfile: (profile: Profile) => void;
+  marketIndices: MarketIndex[]; marketFeedConfigured: boolean;
 }) {
   switch (props.section) {
-    case "dashboard": return <Dashboard profile={props.profile} marketIndices={liveMarketIndices} marketFeedConfigured={marketFeedConfigured} />;
+    case "dashboard": return <Dashboard profile={props.profile} marketIndices={props.marketIndices} marketFeedConfigured={props.marketFeedConfigured} />;
     case "dividend-calendar": return <CalendarPage />;
     case "dividend-screener": return <CompaniesPage screener />;
     case "all-companies": return <CompaniesPage />;
@@ -375,7 +376,7 @@ function Routes(props: {
     case "reports": return <ReportsPage />;
     case "settings": return <SettingsPage theme={props.theme} setTheme={props.setTheme} profile={props.profile} setProfile={props.setProfile} />;
     case "owner": return <OwnerPage />;
-    default: return <Dashboard profile={props.profile} />;
+    default: return <Dashboard profile={props.profile} marketIndices={props.marketIndices} marketFeedConfigured={props.marketFeedConfigured} />;
   }
 }
 
@@ -677,7 +678,7 @@ function ComparePage() {
   const [selected, setSelected] = useState<string[]>(companies.slice(0, 3).map((company) => company.symbol));
   const chosen = availableCompanies.filter((company) => selected.includes(company.symbol));
   function toggle(symbol: string) { setSelected((current) => current.includes(symbol) ? current.filter((value) => value !== symbol) : current.length < 4 ? [...current, symbol] : current); }
-  return <><PageHeading eyebrow="SIDE-BY-SIDE RESEARCH" title="Compare companies" description="Compare dividend profiles and sample fundamentals across up to four companies." action={<DemoTag />} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>All financial values below are illustrative sample data and are not verified current market figures.</div><DemoTag /></div>
+  return <><PageHeading eyebrow="SIDE-BY-SIDE RESEARCH" title="Compare companies" description="Compare dividend profiles and sample fundamentals across up to four companies." action={<span className="status-pill">SOURCE-BASED</span>} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Only saved company records are shown. Missing figures are not replaced with sample values.</div><span className="status-pill">SOURCE-BASED</span></div>
     <Panel title="Choose companies" subtitle="Select up to four sample companies"><div className="compare-picker">{availableCompanies.map((company) => <button key={company.symbol} className={`compare-choice${selected.includes(company.symbol) ? " selected" : ""}`} onClick={() => toggle(company.symbol)}><span className="company-logo">{company.symbol.slice(0, 2)}</span><span><b>{company.name}</b><small>{company.symbol} · {company.sector}</small></span><span className="choice-check">{selected.includes(company.symbol) && <Check size={13} />}</span></button>)}</div><div className="compare-hint">{selected.length} of 4 selected <span>Choose up to four companies</span></div></Panel>
     <Panel title="Dividend comparison" subtitle="Unavailable values are not estimated"><div className="table-scroll"><table className="data-table compare-table"><thead><tr><th>Metric</th>{chosen.map((company) => <th key={company.symbol}><span className="compare-head">{company.name}<small>{companyExchangeSymbol(company)}</small></span></th>)}</tr></thead><tbody><tr><td>Dividend yield</td>{chosen.map((company) => <td key={company.symbol} className="yield-value">{company.yield === null ? "—" : `${company.yield.toFixed(2)}%`}</td>)}</tr><tr><td>Dividend per share</td>{chosen.map((company) => <td key={company.symbol} className="amount-cell">{currency(company.dividend)}</td>)}</tr><tr><td>Dividend type</td>{chosen.map((company) => <td key={company.symbol}><span className={`type-pill ${company.type.toLowerCase()}`}>{company.type}</span></td>)}</tr><tr><td>Payout ratio</td>{chosen.map((company) => <td key={company.symbol}>{company.payout === null ? "—" : `${company.payout}%`}</td>)}</tr><tr><td>Sector</td>{chosen.map((company) => <td key={company.symbol}>{company.sector}</td>)}</tr><tr><td>Market cap</td>{chosen.map((company) => <td key={company.symbol}>{company.marketCap === null ? "—" : `${compactCurrency(company.marketCap)} Cr`}</td>)}</tr></tbody></table></div></Panel>
     <Panel title="Dividend history comparison" subtitle="Illustrative annual trend · ₹ / share"><div className="chart-wrap chart-analysis"><ResponsiveContainer width="100%" height="100%"><RechartsLineChart data={dividendHistory} margin={{ top: 10, right: 12, bottom: 0, left: -14 }}><CartesianGrid vertical={false} stroke="var(--chart-grid)" /><XAxis dataKey="year" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)" }} />{chosen.map((company, index) => <Line key={company.symbol} type="monotone" dataKey="income" name={company.symbol} data={dividendHistory.map((item, i) => ({ ...item, income: Math.round(item.income * (0.5 + index * 0.22) + i * (index + 2)) }))} stroke={["#80d9a3", "#78a8ff", "#d0a6ff", "#f0bf72"][index]} strokeWidth={2} dot={false} />)}</RechartsLineChart></ResponsiveContainer></div></Panel>
@@ -686,26 +687,27 @@ function ComparePage() {
 
 function PortfolioPage({ holdings, setHoldings }: { holdings: Holding[]; setHoldings: (items: Holding[]) => void }) {
   const availableCompanies = useCompanies();
-  const [symbol, setSymbol] = useState(companies[0]?.symbol ?? "");
+  const [symbol, setSymbol] = useState("");
   const [quantity, setQuantity] = useState("10");
   const [price, setPrice] = useState("");
   const [message, setMessage] = useState("");
-  const positions = holdings.map((holding) => ({ ...holding, company: availableCompanies.find((item) => item.symbol === holding.symbol) ?? companies[0] }));
+  const positions = holdings.flatMap((holding) => { const company = availableCompanies.find((item) => item.symbol === holding.symbol); return company ? [{ ...holding, company }] : []; });
   const totalInvested = positions.reduce((sum, item) => sum + item.quantity * item.price, 0);
   const hasMissingDividend = positions.some((item) => item.company.dividend === null);
   const expectedIncome = positions.reduce((sum, item) => sum + item.quantity * (item.company.dividend ?? 0), 0);
   function addHolding() {
     const qty = Number(quantity);
     const purchase = Number(price);
+    if (!availableCompanies.some((item) => item.symbol === symbol)) { setMessage("Connect company data before adding a holding."); return; }
     if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(purchase) || purchase <= 0) { setMessage("Enter a quantity and purchase price greater than zero."); return; }
     const existing = holdings.find((item) => item.symbol === symbol);
     setHoldings(existing ? holdings.map((item) => item.symbol === symbol ? { ...item, quantity: item.quantity + qty } : item) : [...holdings, { symbol, quantity: qty, price: purchase }]);
     setMessage(`${availableCompanies.find((item) => item.symbol === symbol)?.name ?? symbol} added to your portfolio.`);
   }
-  return <><PageHeading eyebrow="YOUR INVESTMENTS" title="My portfolio" description="Track dividend income alongside your own share quantities and purchase prices." action={<DemoTag />} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Holdings are saved in this browser only. Projections use demo or manually entered dividend values, are not independently verified, and are not guaranteed.</div><DemoTag /></div>
+  return <><PageHeading eyebrow="YOUR INVESTMENTS" title="My portfolio" description="Track dividend income alongside your own share quantities and purchase prices." action={<DemoTag />} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Holdings are saved in this browser only. Income estimates use the latest available company dividend record and are not guaranteed.</div><DemoTag /></div>
     <div className="metric-grid portfolio-metrics"><MetricCard label="Portfolio investment" value={compactCurrency(totalInvested)} note="Based on your purchase prices" icon={Wallet} tone="blue" /><MetricCard label="Estimated annual income" value={hasMissingDividend ? "—" : currency(expectedIncome)} note={hasMissingDividend ? "Some dividend amounts are unavailable" : "Based on available dividend amounts"} icon={CircleDollarSign} tone="green" /><MetricCard label="Portfolio positions" value={String(holdings.length).padStart(2, "0")} note="Stored in this browser" icon={PieChart} tone="purple" /></div>
-    <div className="portfolio-layout"><Panel title="Add a holding" subtitle="Your portfolio remains private in local browser storage"><div className="holding-form"><label>Company<select value={symbol} onChange={(event) => setSymbol(event.target.value)}>{availableCompanies.map((company) => <option key={company.symbol} value={company.symbol}>{company.name} ({company.symbol})</option>)}</select></label><label>Quantity<input type="number" min="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label><label>Purchase price / share<input type="number" min="0.01" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="₹ purchase price" /></label><button className="button button-primary" onClick={addHolding}><Plus size={15} /> Add holding</button></div>{message && <div className={`form-message${message.includes("greater") ? " error" : ""}`}>{message}</div>}</Panel>
-      <Panel title="Portfolio allocation" subtitle="By invested amount · DEMO DIVIDEND VALUES"><div className="allocation-list">{positions.length ? positions.map((item) => { const value = item.quantity * item.price; const allocation = totalInvested ? value / totalInvested * 100 : 0; return <div className="allocation-row" key={item.symbol}><div><span className="company-logo">{item.symbol.slice(0, 2)}</span><span><b>{item.company.name}</b><small>{item.company.sector}</small></span><strong>{allocation.toFixed(1)}%</strong></div><div className="allocation-track"><i style={{ width: `${allocation}%` }} /></div></div>; }) : <div className="empty-state"><PieChart size={20} /><b>Your allocation will appear here</b><span>Add a holding to see portfolio distribution.</span></div>}</div></Panel></div>
+    <div className="portfolio-layout"><Panel title="Add a holding" subtitle="Your portfolio remains private in local browser storage"><div className="holding-form"><label>Company<select value={symbol} onChange={(event) => setSymbol(event.target.value)} disabled={!availableCompanies.length}><option value="">Select a company</option>{availableCompanies.map((company) => <option key={company.symbol} value={company.symbol}>{company.name} ({company.symbol})</option>)}</select></label><label>Quantity<input type="number" min="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label><label>Purchase price / share<input type="number" min="0.01" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="₹ purchase price" /></label><button className="button button-primary" onClick={addHolding}><Plus size={15} /> Add holding</button></div>{message && <div className={`form-message${message.includes("greater") ? " error" : ""}`}>{message}</div>}</Panel>
+      <Panel title="Portfolio allocation" subtitle="By invested amount · based on your entered purchase prices"><div className="allocation-list">{positions.length ? positions.map((item) => { const value = item.quantity * item.price; const allocation = totalInvested ? value / totalInvested * 100 : 0; return <div className="allocation-row" key={item.symbol}><div><span className="company-logo">{item.symbol.slice(0, 2)}</span><span><b>{item.company.name}</b><small>{item.company.sector}</small></span><strong>{allocation.toFixed(1)}%</strong></div><div className="allocation-track"><i style={{ width: `${allocation}%` }} /></div></div>; }) : <div className="empty-state"><PieChart size={20} /><b>Your allocation will appear here</b><span>Add a holding to see portfolio distribution.</span></div>}</div></Panel></div>
     <Panel title="Your holdings" subtitle={`${positions.length} positions · income shown only when dividend amounts are available`}><div className="table-scroll"><table className="data-table"><thead><tr><th>Company</th><th>Quantity</th><th>Purchase price</th><th>Investment value</th><th>Dividend / share</th><th>Estimated income</th><th /></tr></thead><tbody>{positions.map((item) => <tr key={item.symbol}><td><Link className="company-cell" href={`/company-analysis/${item.symbol}`}><span className="company-logo">{item.symbol.slice(0, 2)}</span><b>{item.company.name}</b></Link></td><td>{item.quantity.toLocaleString("en-IN")}</td><td>{currency(item.price)}</td><td>{currency(item.price * item.quantity)}</td><td>{currency(item.company.dividend)}</td><td className="amount-cell">{currency(item.company.dividend === null ? null : item.company.dividend * item.quantity)}</td><td><button className="icon-button remove-button" aria-label={`Remove ${item.company.name}`} onClick={() => setHoldings(holdings.filter((holding) => holding.symbol !== item.symbol))}><X size={15} /></button></td></tr>)}</tbody></table>{!positions.length && <div className="table-empty">No holdings yet. Add a company above to begin.</div>}</div></Panel>
   </>;
 }
@@ -950,10 +952,13 @@ function OwnerPage() {
 }
 
 function ReportsPage() {
-  return <><PageHeading eyebrow="INCOME ANALYTICS" title="Dividend reports" description="Review dividend information calculated from available verified records." action={<button className="button button-secondary" onClick={() => window.print()}><Download size={15} /> Print report</button>} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Reports use only saved and verified dividend information. Historical market-wide totals are not fabricated when a complete history feed is unavailable.</div><span className="status-pill">SOURCE-BASED</span></div>
-    <div className="metric-grid reports-metrics"><MetricCard label="Annual dividend income" value={reportTotals.annualIncome} note="2026 sample estimate" icon={CircleDollarSign} tone="green" trend="+10.8%" /><MetricCard label="Monthly average" value={reportTotals.monthlyAverage} note="Illustrative monthly income" icon={CalendarDays} tone="blue" /><MetricCard label="Income sources" value={reportTotals.incomeSources} note="Sample companies tracked" icon={Building2} tone="purple" /><MetricCard label="Top sector" value="Energy" note={`${reportTotals.energyShare} of sample allocation`} icon={Landmark} tone="amber" /></div>
-    <div className="content-grid report-charts"><Panel title="Annual dividend history" subtitle="Illustrative income trend · ₹ thousands" action={<DemoTag subtle />}><DividendHistoryChart /></Panel><Panel title="Sector allocation" subtitle="Sample share of tracked dividend income"><SectorChart /></Panel></div>
-    <div className="content-grid report-lower"><Panel title="Monthly income distribution" subtitle="Illustrative dividend income · ₹ thousands"><MonthlyChart /></Panel><Panel title="Income summary" subtitle="Sample annual breakdown"><div className="report-summary">{[["2026 estimate", reportTotals.annualIncome, "+10.8%"], ["2025 sample", reportTotals.previousIncome, "+12.7%"], ["2024 sample", reportTotals.olderIncome, "+41.5%"], ["Highest month", reportTotals.highestMonth, "Illustrative"]].map(([label, amount, trend]) => <div key={label}><span>{label}</span><b>{amount}</b><small className="positive">{trend}</small></div>)}</div></Panel></div>
+  const availableCompanies = useCompanies();
+  const dividendCompanies = useAutoDividends();
+  const verifiedEvents = dividendCompanies.configured ? dividendCompanies.events : [];
+  return <><PageHeading eyebrow="INCOME ANALYTICS" title="Dividend reports" description="Reports are built from verified dividend history and your own portfolio records." action={<button className="button button-secondary" onClick={() => window.print()}><Download size={15} /> Print report</button>} />
+    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Historical income charts and market-wide totals are not displayed until a complete historical dividend source is connected. No illustrative figures are presented as actual performance.</div><span className="status-pill">LIVE DATA ONLY</span></div>
+    <div className="metric-grid reports-metrics"><MetricCard label="Company records" value={String(availableCompanies.length)} note="Saved company dataset" icon={Building2} tone="blue" /><MetricCard label="Verified upcoming events" value={String(verifiedEvents.length)} note="Provider-synchronized records" icon={CalendarDays} tone="green" /><MetricCard label="Historical income" value="—" note="Historical feed not connected" icon={CircleDollarSign} tone="purple" /><MetricCard label="Sector allocation" value="—" note="Requires verified income history" icon={Landmark} tone="amber" /></div>
+    <div className="empty-state"><FileBarChart2 size={20} /><b>Historical report data is not connected</b><span>Connect a licensed historical dividend feed to populate annual trends, monthly income and sector allocation.</span></div>
   </>;
 }
 
