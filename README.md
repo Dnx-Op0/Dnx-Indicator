@@ -16,7 +16,8 @@ Built using **Next.js, React, TypeScript, Tailwind CSS, Lucide React, and Rechar
 - **Styling:** Tailwind CSS
 - **Icons:** Lucide React
 - **Charts:** Recharts
-- **Database Foundation:** PostgreSQL and Prisma
+- **Primary application data:** MongoDB Atlas
+- **Scheduled dividend sync (legacy):** PostgreSQL and Prisma
 - **Deployment:** Vercel
 - **Persistent Storage:** Vercel Blob
 
@@ -47,7 +48,7 @@ Built using **Next.js, React, TypeScript, Tailwind CSS, Lucide React, and Rechar
 - Private developer authentication.
 - Company fundamentals editor.
 - Manual dividend update editor.
-- NSE and BSE corporate-action CSV import.
+- Central MongoDB-backed company and manual dividend records.
 - Dividend announcement and payment date management.
 - Source links for manually updated information.
 
@@ -178,28 +179,11 @@ Update the following information:
 
 Every dividend saved through the manual editor is also listed publicly at `/manual-dividends` ("Manual Updates" in the sidebar). Visitors can search, filter by dividend type, sort, and export the entries to CSV. Each row shows the last-updated date and the source link, when one was provided, and is clearly labelled as manually entered and not independently verified.
 
-### NSE & BSE CSV Import
-
-The developer console supports importing official corporate-action CSV files.
-
-Steps:
-
-1. Download the appropriate equity dividend CSV from the official NSE or BSE website.
-2. Open `/developer/dividends`.
-3. Select the correct exchange.
-4. Upload the CSV file.
-5. Preview the imported information.
-6. Select **Import and publish**.
-
-The importer processes eligible equity dividend records, skips non-dividend entries, and preserves unavailable information instead of inventing values. It considers ex-dates from the previous 12 months through the next 12 months. When an issuer has multiple rows, it selects the nearest upcoming ex-date; if there is no upcoming event, it retains the most recent past event. Because the current public calendar data model stores one dividend event per exchange listing, it does not yet retain every separate dividend announcement for the same symbol.
-
-Dual-listed companies are maintained as separate exchange listings.
-
 ---
 
 ## 🗄️ Database & Storage
 
-The project includes a PostgreSQL and Prisma database foundation for future scheduled dividend synchronization.
+The shared company and manual dividend dataset uses MongoDB Atlas. The existing scheduled automatic-dividend synchronization service still uses PostgreSQL and Prisma; its migration is a separate remaining step.
 
 ### Local Development
 
