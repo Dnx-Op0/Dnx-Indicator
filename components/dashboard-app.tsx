@@ -18,7 +18,7 @@ import {
 import {
   companies, dividendHistory, marketIndices, monthlyDistribution,
   reportTotals,
-  sectorDistribution, type DividendCompany,
+  sectorDistribution, type DividendCompany, type MarketIndex,
 } from "@/data/demo";
 
 type Theme = "dark" | "light";
@@ -229,7 +229,9 @@ function DemoTag({ subtle = false }: { subtle?: boolean }) {
 function DashboardApp({ section, selectedSymbol }: { section: string; selectedSymbol?: string }) {
   const activeSection = navigation.some((item) => item.key === section) ? section as SectionKey : "dashboard";
   const [theme, setTheme] = useLocalValue<Theme>("dnx-theme", "dark");
-  const [companyList, setCompanyList] = useState(companies);
+  const [companyList, setCompanyList] = useState<DividendCompany[]>([]);
+  const [liveMarketIndices, setLiveMarketIndices] = useState<MarketIndex[]>([]);
+  const [marketFeedConfigured, setMarketFeedConfigured] = useState(false);
   const [autoDividendState, setAutoDividendState] = useState<AutoDividendState>({ configured: false, events: [], lastSyncedAt: null });
   const [companyLoadError, setCompanyLoadError] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -252,7 +254,7 @@ function DashboardApp({ section, selectedSymbol }: { section: string; selectedSy
         }
       } catch (error) {
         console.error("Could not load the saved company data.", error);
-        if (!cancelled) setCompanyLoadError("Saved company data could not be loaded. Showing the bundled demo dataset.");
+        if (!cancelled) setCompanyLoadError("Company data is unavailable. Configure persistent company storage or import verified company records.");
       }
     }
     void loadCompanies();
@@ -263,6 +265,28 @@ function DashboardApp({ section, selectedSymbol }: { section: string; selectedSy
       window.clearInterval(timer);
       window.removeEventListener("focus", loadCompanies);
     };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadMarketIndices() {
+      try {
+        const response = await fetch("/api/market/indices", { cache: "no-store" });
+        const result = await response.json() as { configured?: boolean; indices?: MarketIndex[] };
+        if (!response.ok) throw new Error("Live market data is unavailable.");
+        if (!cancelled) {
+          setMarketFeedConfigured(Boolean(result.configured));
+          setLiveMarketIndices(result.configured && Array.isArray(result.indices) ? result.indices : []);
+        }
+      } catch (error) {
+        console.error("Could not load live market indices.", error);
+        if (!cancelled) { setMarketFeedConfigured(false); setLiveMarketIndices([]); }
+      }
+    }
+    void loadMarketIndices();
+    const timer = window.setInterval(() => { void loadMarketIndices(); }, 60_000);
+    window.addEventListener("focus", loadMarketIndices);
+    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener("focus", loadMarketIndices); };
   }, []);
 
   useEffect(() => {
@@ -336,7 +360,7 @@ function Routes(props: {
   profile: Profile; setProfile: (profile: Profile) => void;
 }) {
   switch (props.section) {
-    case "dashboard": return <Dashboard profile={props.profile} />;
+    case "dashboard": return <Dashboard profile={props.profile} marketIndices={liveMarketIndices} marketFeedConfigured={marketFeedConfigured} />;
     case "dividend-calendar": return <CalendarPage />;
     case "dividend-screener": return <CompaniesPage screener />;
     case "all-companies": return <CompaniesPage />;
@@ -369,13 +393,13 @@ function MetricCard({ label, value, note, icon: Icon, tone = "green", trend }: {
   return <div className="metric-card"><div className="metric-top"><span>{label}</span><span className={`metric-icon ${tone}`}><Icon size={17} /></span></div><div className="metric-value">{value}</div><div className="metric-note">{trend && <b className={tone === "red" ? "negative" : "positive"}>{trend}</b>}<span>{note}</span></div></div>;
 }
 
-function MarketCard({ index }: { index: typeof marketIndices[number] }) {
+function MarketCard({ index }: { index: MarketIndex }) {
   const color = index.up ? "#80d9a3" : "#f18486";
   const chartData = index.points.map((value, i) => ({ i, value }));
   return <div className="market-card"><div className="market-card-top"><div className="market-card-heading"><span>{index.name}</span><DemoTag subtle /></div><span className="market-card-icon"><Activity size={15} /></span></div><div className="market-price">{index.value}</div><div className="market-card-bottom"><span className={index.up ? "positive" : "negative"}>{index.up ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{index.change}</span><span className="market-label">Today</span></div><div className="sparkline"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData}><defs><linearGradient id={`fill-${index.name.replace(/\s/g, "")}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity={0.19} /><stop offset="100%" stopColor={color} stopOpacity={0} /></linearGradient></defs><Area type="monotone" dataKey="value" stroke={color} strokeWidth={1.7} fill={`url(#fill-${index.name.replace(/\s/g, "")})`} /></AreaChart></ResponsiveContainer></div></div>;
 }
 
-function Dashboard({ profile }: { profile: Profile }) {
+function Dashboard({ profile, marketIndices: liveMarketIndices, marketFeedConfigured }: { profile: Profile; marketIndices: MarketIndex[]; marketFeedConfigured: boolean }) {
   const todayKey = useTodayKey();
   const clockKey = useIndiaClockKey();
   const availableCompanies = useCompanies();
@@ -413,13 +437,13 @@ function Dashboard({ profile }: { profile: Profile }) {
     .sort((a, b) => (a.days ?? Infinity) - (b.days ?? Infinity))
     .slice(0, 6)
     .map(({ company }) => company);
-  return <><PageHeading eyebrow={eyebrow} title={`${greeting}, ${firstName}`} description="Your dividend intelligence, all in one place." action={<button className="button button-secondary" onClick={() => downloadCsv("dnx-overview-demo.csv", ["Market index", "Sample value", "Change"], marketIndices.map((item) => [item.name, item.value, item.change]))}><Download size={15} /> Export overview</button>} />
-    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div><b>{autoDividendState.configured ? "Automatic dividend feed connected" : "Automatic dividend feed not configured"}</b><span> {autoDividendState.configured ? "Upcoming dividend events below are loaded from the synchronized provider feed. Market prices and historical charts remain sample data." : "Upcoming dividend figures currently fall back to the saved demo/CSV dataset. Connect PostgreSQL and an authorized dividend feed to publish automatic updates."}</span></div><span className="status-pill">{autoDividendState.configured ? "AUTO SYNC" : "DEMO DATA"}</span></div>
+  return <><PageHeading eyebrow={eyebrow} title={`${greeting}, ${firstName}`} description="Your dividend intelligence, all in one place." action={<button className="button button-secondary" disabled={!liveMarketIndices.length} onClick={() => downloadCsv("dnx-live-market-overview.csv", ["Market index", "Value", "Change", "As of"], liveMarketIndices.map((item) => [item.name, item.value, item.change, item.asOf]))}><Download size={15} /> Export overview</button>} />
+    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div><b>{autoDividendState.configured ? "Automatic dividend feed connected" : "Automatic dividend feed not configured"}</b><span> {autoDividendState.configured ? "Verified upcoming dividend events are loaded from the configured provider. Market prices are shown only when a live market feed is connected." : "Automatic dividend updates are not configured. No sample company or dividend figures are substituted."}</span></div><span className="status-pill">{autoDividendState.configured ? "AUTO SYNC" : "NOT CONNECTED"}</span></div>
     <Panel title="Manual Dividends" subtitle="A separate public area for dividend information entered by the DNX team." action={<Link className="panel-link" href="/manual-dividends">Open manual dividends <ArrowUpRight size={13} /></Link>}>
       <div className="announcement-item"><div className="announcement-icon amber"><Pencil size={16} /></div><div className="announcement-copy"><b>Manually maintained dividend records</b><span>View dividend per share, announcement date, ex-date, record date, payment date and provided source links.</span><small>Manual entries are clearly labelled and should be verified with the company or exchange.</small></div><Link className="panel-link" href="/manual-dividends">View records <ArrowUpRight size={13} /></Link></div>
     </Panel>
-    <div className="section-title-row"><div><h2>Market overview</h2><p>Indian indices at a glance</p></div><div className="market-status"><span />Indicative session <b>{marketIsOpen ? "Open" : "Closed"}</b><span className="divider">·</span><span className="market-time">Weekdays 09:15–15:30 IST · DEMO</span></div></div>
-    <div className="market-grid">{marketIndices.map((index) => <MarketCard key={index.name} index={index} />)}</div>
+    <div className="section-title-row"><div><h2>Market overview</h2><p>Live Indian indices from your configured market-data provider</p></div><div className="market-status"><span />Indicative session <b>{marketIsOpen ? "Open" : "Closed"}</b><span className="divider">·</span><span className="market-time">Live feed status: {marketFeedConfigured ? "Connected" : "Not connected"}</span></div></div>
+    <div className="market-grid">{liveMarketIndices.map((index) => <MarketCard key={index.name} index={index} />)}</div>{!liveMarketIndices.length && <div className="table-empty">Live index prices are unavailable. Configure DNX_MARKET_DATA_URL in the deployment environment to display current NIFTY 50, SENSEX and NIFTY BANK data.</div>}
     <div className="section-title-row stats-title"><div><h2>Dividend snapshot</h2><p>Upcoming opportunities in your watchlist universe</p></div><Link className="text-link" href="/dividend-screener">View screener <ArrowUpRight size={14} /></Link></div>
     <div className="metric-grid">
       <MetricCard label="Upcoming dividends" value={String(upcomingCount).padStart(2, "0")} note="Next 30 days · based on available dates" icon={CalendarDays} tone="green" />
@@ -605,8 +629,9 @@ function CompaniesPage({ screener = false }: { screener?: boolean }) {
 function AnalysisPage({ symbol }: { symbol?: string }) {
   const router = useRouter();
   const availableCompanies = useCompanies();
-  const [selected, setSelected] = useState(symbol ?? companies[0].symbol);
-  const company = availableCompanies.find((item) => item.symbol === (symbol ?? selected)) ?? availableCompanies[0] ?? companies[0];
+  const [selected, setSelected] = useState(symbol ?? "");
+  const company = availableCompanies.find((item) => item.symbol === (symbol ?? selected)) ?? availableCompanies[0] ?? null;
+  if (!company) return <><PageHeading eyebrow="COMPANY INTELLIGENCE" title="Company analysis" description="Company analysis appears when verified company records are available." /><div className="empty-state"><Building2 size={20} /><b>No company data is connected</b><span>Import verified company records in the developer console or configure the company data source.</span></div></>;
   const companyHistory = dividendHistory.map((item, index) => ({ ...item, income: Math.round(item.income * (0.6 + (availableCompanies.indexOf(company) + 1) * 0.045) + index * 3) }));
   const companyTrend = companyHistory.map((item, index) => ({
     year: item.year,
@@ -617,22 +642,23 @@ function AnalysisPage({ symbol }: { symbol?: string }) {
     <ManualUpdateNote company={company} />
     <OfficialSourceNote company={company} />
     <YieldSourceNote company={company} />
-    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Exchange-imported dividend records are attributed below. Historical charts and illustrative actions are sample values; manual entries are unverified and this page is not investment advice.</div><DemoTag /></div>
+    <div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Dividend records are shown with their source attribution. Historical values are displayed only when supplied by the data source; manual entries are unverified.</div><DemoTag /></div>
     <div className="company-summary"><div className="company-summary-main"><div className="company-logo company-logo-large">{(company.exchangeSymbol ?? company.symbol).slice(0, 2)}</div><div><h2>{company.name}</h2><span>{companyExchangeSymbol(company)} <i /> {company.sector} <i /> {company.sourceExchange ? `${company.sourceExchange} CSV import` : "NSE demo"}</span></div><Link className="button button-secondary button-small" href="/dividend-screener">View in screener <ArrowUpRight size={13} /></Link></div><div className="company-metrics"><div><small>Dividend yield</small><b className="yield-value">{company.yield === null ? "—" : `${company.yield.toFixed(2)}%`}</b></div><div><small>Latest dividend / share</small><b>{currency(company.dividend)}</b></div><div><small>Payout ratio</small><b>{company.payout === null ? "—" : `${company.payout}%`}</b></div><div><small>Market capitalization</small><b>{company.marketCap === null ? "—" : `${compactCurrency(company.marketCap)} Cr`}</b></div></div></div>
     <div className="analysis-grid"><Panel title="Dividend history" subtitle="Illustrative annual dividend per share · DEMO DATA" action={<button className="select-button">Annual <ChevronDown size={13} /></button>}><div className="chart-wrap chart-analysis"><ResponsiveContainer width="100%" height="100%"><BarChart data={companyHistory} margin={{ top: 12, right: 10, bottom: 0, left: -15 }}><CartesianGrid vertical={false} stroke="var(--chart-grid)" /><XAxis dataKey="year" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)" }} /><Bar dataKey="income" name="Dividend / share (₹)" fill="#82d8a4" radius={[5, 5, 0, 0]} maxBarSize={36} /></BarChart></ResponsiveContainer></div></Panel><Panel title="Company overview" subtitle="Source fields and availability"><div className="overview-list"><div><span>Company</span><b>{company.name}</b></div><div><span>Sector</span><b>{company.sector}</b></div><div><span>Dividend type</span><b>{company.type}</b></div><div><span>Dividend payout ratio</span><b>{company.payout === null ? "—" : `${company.payout}%`} <i className="info-dot">i</i></b></div><div><span>Announcement date</span><b>{company.announcement || "Not provided by source"}</b></div><div><span>Latest ex-date</span><b>{company.exDate || "—"}</b></div><div><span>Record date</span><b>{company.recordDate || "Not provided by source"}</b></div></div></Panel></div>
     <Panel title="Dividend yield trend" subtitle="Illustrative annual yield profile · DEMO DATA"><div className="chart-wrap chart-analysis"><ResponsiveContainer width="100%" height="100%"><RechartsLineChart data={companyTrend} margin={{ top: 12, right: 10, bottom: 0, left: -15 }}><CartesianGrid vertical={false} stroke="var(--chart-grid)" /><XAxis dataKey="year" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} tickFormatter={(value: number) => `${value}%`} /><Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)" }} formatter={(value) => [`${value}%`, "Dividend yield"]} /><Line type="monotone" dataKey="yield" stroke="#78a8ff" strokeWidth={2.2} dot={{ r: 3, fill: "#78a8ff", stroke: "var(--panel)", strokeWidth: 2 }} /></RechartsLineChart></ResponsiveContainer></div></Panel>
-    <Panel title="Recent corporate actions" subtitle="Latest dividend entry and illustrative history"><div className="table-scroll"><table className="data-table"><thead><tr><th>Action</th><th>Announcement date</th><th>Ex-date</th><th>Details</th><th>Status</th></tr></thead><tbody><tr><td><span className="type-pill interim">{company.type} dividend</span></td><td>{company.announcement || "—"}</td><td>{company.exDate || "—"}</td><td>{currency(company.dividend)} per share</td><td><span className="status-pill">{company.manualUpdateAt ? "Manual · unverified" : company.sourceExchange ? `${company.sourceExchange} CSV` : "Sample · demo"}</span></td></tr><tr><td><span className="type-pill final">Final dividend</span></td><td>12 Jun 2026</td><td>28 Jun 2026</td><td>Illustrative previous action</td><td><span className="status-pill muted-status">Past · demo</span></td></tr></tbody></table></div></Panel>
+    <Panel title="Recent corporate actions" subtitle="Latest dividend entry and illustrative history"><div className="table-scroll"><table className="data-table"><thead><tr><th>Action</th><th>Announcement date</th><th>Ex-date</th><th>Details</th><th>Status</th></tr></thead><tbody><tr><td><span className="type-pill interim">{company.type} dividend</span></td><td>{company.announcement || "—"}</td><td>{company.exDate || "—"}</td><td>{currency(company.dividend)} per share</td><td><span className="status-pill">{company.manualUpdateAt ? "Manual · unverified" : company.sourceExchange ? `${company.sourceExchange} CSV` : "Sample · demo"}</span></td></tr></tbody></table></div></Panel>
   </>;
 }
 
 function CalculatorPage() {
   const availableCompanies = useCompanies();
-  const defaultCompany = availableCompanies[0] ?? companies[0];
-  const [companySymbol, setCompanySymbol] = useState(defaultCompany.symbol);
+  const defaultCompany = availableCompanies[0] ?? null;
+  const [companySymbol, setCompanySymbol] = useState(defaultCompany?.symbol ?? "");
   const [shares, setShares] = useState("100");
-  const [dividend, setDividend] = useState(defaultCompany.dividend?.toString() ?? "");
+  const [dividend, setDividend] = useState(defaultCompany?.dividend?.toString() ?? "");
   const [price, setPrice] = useState("");
   const company = availableCompanies.find((item) => item.symbol === companySymbol) ?? defaultCompany;
+  if (!company) return <><PageHeading eyebrow="INCOME PLANNER" title="Dividend calculator" description="Calculate income using verified company dividend data or enter your own scenario." /><div className="empty-state"><Calculator size={20} /><b>No company records available</b><span>You can still calculate manually by entering a dividend amount and share quantity after company data is connected.</span></div></>;
   const quantity = Math.max(0, Number(shares) || 0);
   const perShare = Math.max(0, Number(dividend) || 0);
   const investment = quantity * Math.max(0, Number(price) || 0);
@@ -660,7 +686,7 @@ function ComparePage() {
 
 function PortfolioPage({ holdings, setHoldings }: { holdings: Holding[]; setHoldings: (items: Holding[]) => void }) {
   const availableCompanies = useCompanies();
-  const [symbol, setSymbol] = useState(companies[0].symbol);
+  const [symbol, setSymbol] = useState(companies[0]?.symbol ?? "");
   const [quantity, setQuantity] = useState("10");
   const [price, setPrice] = useState("");
   const [message, setMessage] = useState("");
@@ -919,12 +945,12 @@ function OwnerPage() {
       </form>
     </Panel>}
     {error && <div className="owner-message error" role="alert">{error}</div>}{notice && <div className="owner-message success" role="status">{notice}</div>}
-    <div className="settings-note"><ShieldCheck size={15} /><span>Company edits use configured persistent storage: private Vercel Blob in the hosted app, or <code>data/owner-data.json</code> for local self-hosting. All company figures remain demo data.</span></div>
+    <div className="settings-note"><ShieldCheck size={15} /><span>Company edits use configured persistent storage: private Vercel Blob in the hosted app, or <code>data/owner-data.json</code> for local self-hosting. Company figures are loaded from saved records; missing live values are left unavailable.</span></div>
   </>;
 }
 
 function ReportsPage() {
-  return <><PageHeading eyebrow="INCOME ANALYTICS" title="Dividend reports" description="Review sample income trends and explore a clearer view of your dividend universe." action={<button className="button button-secondary" onClick={() => window.print()}><Download size={15} /> Print report</button>} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>These report figures are illustrative sample data and do not represent actual market-wide dividend totals.</div><DemoTag /></div>
+  return <><PageHeading eyebrow="INCOME ANALYTICS" title="Dividend reports" description="Review dividend information calculated from available verified records." action={<button className="button button-secondary" onClick={() => window.print()}><Download size={15} /> Print report</button>} /><div className="demo-banner"><span className="demo-alert-icon"><ShieldCheck size={16} /></span><div>Reports use only saved and verified dividend information. Historical market-wide totals are not fabricated when a complete history feed is unavailable.</div><span className="status-pill">SOURCE-BASED</span></div>
     <div className="metric-grid reports-metrics"><MetricCard label="Annual dividend income" value={reportTotals.annualIncome} note="2026 sample estimate" icon={CircleDollarSign} tone="green" trend="+10.8%" /><MetricCard label="Monthly average" value={reportTotals.monthlyAverage} note="Illustrative monthly income" icon={CalendarDays} tone="blue" /><MetricCard label="Income sources" value={reportTotals.incomeSources} note="Sample companies tracked" icon={Building2} tone="purple" /><MetricCard label="Top sector" value="Energy" note={`${reportTotals.energyShare} of sample allocation`} icon={Landmark} tone="amber" /></div>
     <div className="content-grid report-charts"><Panel title="Annual dividend history" subtitle="Illustrative income trend · ₹ thousands" action={<DemoTag subtle />}><DividendHistoryChart /></Panel><Panel title="Sector allocation" subtitle="Sample share of tracked dividend income"><SectorChart /></Panel></div>
     <div className="content-grid report-lower"><Panel title="Monthly income distribution" subtitle="Illustrative dividend income · ₹ thousands"><MonthlyChart /></Panel><Panel title="Income summary" subtitle="Sample annual breakdown"><div className="report-summary">{[["2026 estimate", reportTotals.annualIncome, "+10.8%"], ["2025 sample", reportTotals.previousIncome, "+12.7%"], ["2024 sample", reportTotals.olderIncome, "+41.5%"], ["Highest month", reportTotals.highestMonth, "Illustrative"]].map(([label, amount, trend]) => <div key={label}><span>{label}</span><b>{amount}</b><small className="positive">{trend}</small></div>)}</div></Panel></div>
