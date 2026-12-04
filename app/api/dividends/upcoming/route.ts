@@ -97,6 +97,7 @@ export async function GET(request: Request) {
         name: row.company.name,
         symbol,
         exchange,
+        sourceExchange: exchange,
         exchangeSymbol: symbol,
         sector: row.company.sector ?? "Other",
         marketCap: null,
